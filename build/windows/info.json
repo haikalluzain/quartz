@@ -1,0 +1,15 @@
+{
+	"fixed": {
+		"file_version": "0.1.0"
+	},
+	"info": {
+		"0000": {
+			"ProductVersion": "0.1.0",
+			"CompanyName": "Quartz",
+			"FileDescription": "Quartz Database Studio",
+			"LegalCopyright": "© 2026, Quartz",
+			"ProductName": "Quartz",
+			"Comments": "This is a comment"
+		}
+	}
+}
