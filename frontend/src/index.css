@@ -1,0 +1,158 @@
+@import "tailwindcss";
+
+@theme {
+  --radius-xs: 2px;
+  --radius-sm: 3px;
+  --radius-md: 4px;
+  --radius-lg: 6px;
+  --radius-xl: 8px;
+  --radius: 3px;
+
+  /* Surfaces & Backgrounds */
+  --color-base: #141413;
+  --color-surface: #181816;
+  --color-elevated: #1F1E1B;
+  --color-hover: #262522;
+
+  /* Borders */
+  --color-border-base: #282723;
+  --color-border-subtle: #201F1C;
+  --color-border-hover: #383631;
+  --color-border-accent: #4FA39C;
+
+  /* Typography / Content */
+  --color-primary: #FAF9F5;
+  --color-secondary: #B5B2AA;
+  --color-muted: #78756D;
+  --color-faint: #54524B;
+
+  /* Brand / Accent */
+  --color-accent: #4FA39C;
+  --color-accent-hover: #45928C;
+  --color-accent-active: #3D857F;
+  --color-accent-subtle: rgba(79, 163, 156, 0.12);
+  --color-accent-muted: rgba(79, 163, 156, 0.26);
+
+  /* Status Colors */
+  --color-status-success: #7E9F85;
+  --color-status-success-bg: rgba(126, 159, 133, 0.12);
+  --color-status-warning: #C4A470;
+  --color-status-warning-bg: rgba(196, 164, 112, 0.12);
+  --color-status-danger: #C97A72;
+  --color-status-danger-bg: rgba(201, 122, 114, 0.12);
+  --color-status-info: #7A9BB8;
+  --color-status-info-bg: rgba(122, 155, 184, 0.12);
+
+  /* Fonts */
+  --font-ui: 'Inter', -apple-system, BlinkMacSystemFont, "Segoe UI", Roboto, sans-serif;
+  --font-serif: 'Fraunces', Georgia, serif;
+  --font-code: 'JetBrains Mono', ui-monospace, SFMono-Regular, Menlo, Monaco, monospace;
+}
+
+@utility border-base {
+  border-color: var(--color-border-base);
+}
+@utility border-subtle {
+  border-color: var(--color-border-subtle);
+}
+@utility border-hover {
+  border-color: var(--color-border-hover);
+}
+@utility border-accent {
+  border-color: var(--color-accent);
+}
+
+@layer base {
+  :root {
+    color-scheme: dark;
+    --bg-base: #141413;
+    --bg-surface: #181816;
+    --bg-surface-elevated: #1F1E1B;
+    --bg-hover: #262522;
+    --border: #282723;
+    --border-subtle: #201F1C;
+    --border-hairline: rgba(240, 237, 228, 0.08);
+
+    --text-primary: #FAF9F5;
+    --text-secondary: #B5B2AA;
+    --text-muted: #78756D;
+    --text-faint: #54524B;
+
+    --accent: #4FA39C;
+    --accent-hover: #45928C;
+    --accent-subtle: rgba(79, 163, 156, 0.12);
+    --accent-muted: rgba(79, 163, 156, 0.26);
+
+    --status-sage: #7E9F85;
+    --status-sage-bg: rgba(126, 159, 133, 0.12);
+    --status-ochre: #C4A470;
+    --status-ochre-bg: rgba(196, 164, 112, 0.12);
+    --status-brick: #C97A72;
+    --status-brick-bg: rgba(201, 122, 114, 0.12);
+    --status-blue: #7A9BB8;
+    --status-blue-bg: rgba(122, 155, 184, 0.12);
+
+    --font-ui: 'Inter', -apple-system, BlinkMacSystemFont, "Segoe UI", Roboto, sans-serif;
+    --font-serif: 'Fraunces', Georgia, serif;
+    --font-code: 'JetBrains Mono', ui-monospace, SFMono-Regular, Menlo, Monaco, monospace;
+  }
+
+  body {
+    background-color: var(--bg-base);
+    color: var(--text-secondary);
+    font-family: var(--font-ui);
+    margin: 0;
+    padding: 0;
+    overflow: hidden;
+    user-select: none;
+    -webkit-user-select: none;
+  }
+
+  .font-serif {
+    font-family: var(--font-serif);
+  }
+
+  .font-mono, code, pre {
+    font-family: var(--font-code);
+  }
+
+  /* Auto-hiding subtle scrollbars (visible only while actively scrolling or hovering/dragging thumb) */
+  * {
+    scrollbar-width: thin;
+    scrollbar-color: var(--sb-thumb, transparent) transparent;
+  }
+  *.is-scrolling {
+    scrollbar-color: var(--sb-thumb, rgba(250, 249, 245, 0.18)) transparent;
+  }
+
+  ::-webkit-scrollbar {
+    width: 6px;
+    height: 6px;
+  }
+  ::-webkit-scrollbar-track {
+    background: transparent;
+  }
+  ::-webkit-scrollbar-thumb {
+    background: var(--sb-thumb, transparent);
+    border-radius: 3px;
+  }
+  .is-scrolling::-webkit-scrollbar-thumb,
+  [data-scrolling="true"]::-webkit-scrollbar-thumb {
+    background: var(--sb-thumb, rgba(250, 249, 245, 0.18));
+  }
+  ::-webkit-scrollbar-thumb:hover,
+  ::-webkit-scrollbar-thumb:active {
+    background: rgba(250, 249, 245, 0.35) !important;
+  }
+
+  /* Wails v3 Window Drag Utilities */
+  .wails-drag {
+    --wails-draggable: drag;
+    -webkit-app-region: drag;
+  }
+  .wails-no-drag {
+    --wails-draggable: no-drag;
+    -webkit-app-region: no-drag;
+  }
+}
+
