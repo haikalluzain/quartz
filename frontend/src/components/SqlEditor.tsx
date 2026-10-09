@@ -45,12 +45,12 @@ const quartzTheme = EditorView.theme(
     },
     '.cm-content': {
       caretColor: '#4FA39C',
-      padding: '4px 0',
+      padding: '2px 0',
       minWidth: '100%',
       boxSizing: 'border-box',
     },
     '.cm-line': {
-      padding: '0 8px',
+      padding: '0 4px',
     },
     '&.cm-focused .cm-cursor': {
       borderLeftColor: '#4FA39C',
@@ -118,7 +118,7 @@ const quartzTheme = EditorView.theme(
       fontWeight: '600',
     },
     '.cm-lineNumbers .cm-gutterElement': {
-      padding: '0 6px 0 4px',
+      padding: '0 4px 0 2px',
       textAlign: 'right',
       fontSize: '11px',
       display: 'flex',

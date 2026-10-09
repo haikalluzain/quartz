@@ -4,6 +4,7 @@ import React, {
   useLayoutEffect,
   useMemo,
   useRef,
+  useCallback,
 } from "react"
 import {
   QueryResult,
@@ -20,6 +21,9 @@ import {
   Clock,
   Calendar,
   Database,
+  Copy,
+  Check,
+  Loader2,
 } from "lucide-react"
 import {
   classifyColumnEditor,
@@ -37,6 +41,7 @@ import {
   saveTableViewQuery,
   getTableViewQuery,
 } from "../utils/workspacePersistence"
+import { copyToClipboard } from "../utils/clipboard"
 
 export interface TableViewProps {
   sourceId: string
@@ -140,11 +145,13 @@ export const TableView: React.FC<TableViewProps> = ({
 
   // Display Query (schema omitted from display per specification)
   const isMySQL = (engine || "").toLowerCase().includes("mysql")
+  const isRedis = (engine || "").toLowerCase().includes("redis")
   const displaySql = useMemo(() => {
+    if (isRedis) return `GET "${table}"`
     return isMySQL
       ? `SELECT * FROM \`${table}\` LIMIT 1000;`
       : `SELECT * FROM "${table}" LIMIT 1000;`
-  }, [isMySQL, table])
+  }, [isMySQL, isRedis, table])
 
   const tableKey = `${sourceId}_${database}_${schema}_${table}`
 
@@ -272,6 +279,337 @@ export const TableView: React.FC<TableViewProps> = ({
         .catch(() => {})
     }
   }, [tableDetails, sourceId, database, schema, table])
+
+  // Redis-specific Data Viewer State & Data Resolvers
+  const [redisViewMode, setRedisViewMode] = useState<"json" | "string">("json")
+  const [isContentCopied, setIsContentCopied] = useState(false)
+  const [isModeDropdownOpen, setIsModeDropdownOpen] = useState(false)
+  const modeDropdownRef = useRef<HTMLDivElement>(null)
+
+  useEffect(() => {
+    if (!isModeDropdownOpen) return
+    const handleClickOutside = (e: MouseEvent) => {
+      if (
+        modeDropdownRef.current &&
+        !modeDropdownRef.current.contains(e.target as Node)
+      ) {
+        setIsModeDropdownOpen(false)
+      }
+    }
+    document.addEventListener("mousedown", handleClickOutside)
+    return () => document.removeEventListener("mousedown", handleClickOutside)
+  }, [isModeDropdownOpen])
+
+  const redisData = useMemo(() => {
+    if (
+      !isRedis ||
+      !queryResult ||
+      !queryResult.rows ||
+      queryResult.rows.length === 0
+    ) {
+      return null
+    }
+
+    const cols = queryResult.columns || []
+    const rows = queryResult.rows || []
+
+    // Case 1: Hash result (Field, Value columns)
+    if (
+      cols.length === 2 &&
+      cols[0].name.toLowerCase() === "field" &&
+      cols[1].name.toLowerCase() === "value"
+    ) {
+      const obj: Record<string, any> = {}
+      const rawLines: string[] = []
+      for (const r of rows) {
+        if (!r) continue
+        const field = String(r[0] ?? "")
+        const val = r[1]
+        rawLines.push(`${field}: ${val}`)
+        try {
+          obj[field] = typeof val === "string" ? JSON.parse(val) : val
+        } catch {
+          obj[field] = val
+        }
+      }
+      return {
+        type: "hash",
+        jsonString: JSON.stringify(obj, null, 2),
+        rawString: rawLines.join("\n"),
+        itemCount: rows.length,
+      }
+    }
+
+    // Case 2: List result (Index, Value columns)
+    if (
+      cols.length === 2 &&
+      cols[0].name.toLowerCase() === "index" &&
+      cols[1].name.toLowerCase() === "value"
+    ) {
+      const arr = rows.map((r) => {
+        if (!r) return null
+        const val = r[1]
+        try {
+          return typeof val === "string" ? JSON.parse(val) : val
+        } catch {
+          return val
+        }
+      })
+      const rawLines = rows.map((r, idx) => `${idx + 1}) ${r ? r[1] : ""}`)
+      return {
+        type: "list",
+        jsonString: JSON.stringify(arr, null, 2),
+        rawString: rawLines.join("\n"),
+        itemCount: rows.length,
+      }
+    }
+
+    // Case 3: Set result (Member column)
+    if (cols.length === 1 && cols[0].name.toLowerCase() === "member") {
+      const arr = rows.map((r) => {
+        if (!r) return null
+        const val = r[0]
+        try {
+          return typeof val === "string" ? JSON.parse(val) : val
+        } catch {
+          return val
+        }
+      })
+      const rawLines = rows.map((r, idx) => `${idx + 1}) ${r ? r[0] : ""}`)
+      return {
+        type: "set",
+        jsonString: JSON.stringify(arr, null, 2),
+        rawString: rawLines.join("\n"),
+        itemCount: rows.length,
+      }
+    }
+
+    // Case 4: ZSet result (Member, Score)
+    if (
+      cols.length === 2 &&
+      cols[0].name.toLowerCase() === "member" &&
+      cols[1].name.toLowerCase() === "score"
+    ) {
+      const arr = rows.map((r) => ({
+        member: r ? r[0] : null,
+        score: r ? r[1] : null,
+      }))
+      const rawLines = rows.map(
+        (r, idx) => `${idx + 1}) [score: ${r ? r[1] : ""}] ${r ? r[0] : ""}`,
+      )
+      return {
+        type: "zset",
+        jsonString: JSON.stringify(arr, null, 2),
+        rawString: rawLines.join("\n"),
+        itemCount: rows.length,
+      }
+    }
+
+    // Case 5: Single cell string (GET result)
+    const rawFirstCell = rows[0]?.[0]
+    const rawStr =
+      typeof rawFirstCell === "string"
+        ? rawFirstCell
+        : String(rawFirstCell ?? "")
+
+    if (typeof rawFirstCell === "string") {
+      const trimmed = rawFirstCell.trim()
+      if (
+        (trimmed.startsWith("{") && trimmed.endsWith("}")) ||
+        (trimmed.startsWith("[") && trimmed.endsWith("]"))
+      ) {
+        try {
+          const parsed = JSON.parse(trimmed)
+          return {
+            type: "json",
+            jsonString: JSON.stringify(parsed, null, 2),
+            rawString: rawStr,
+            itemCount: 1,
+          }
+        } catch {
+          // Not valid JSON string, fall through
+        }
+      }
+      // Return structured key-value json view
+      const envelope = {
+        key: table,
+        type: internalDetails?.table?.type || "string",
+        value: rawFirstCell,
+      }
+      return {
+        type: "string",
+        jsonString: JSON.stringify(envelope, null, 2),
+        rawString: rawStr,
+        itemCount: 1,
+      }
+    }
+
+    // Fallback: construct JSON object from rows
+    const fallbackObj =
+      rows.length === 1 && cols.length === 1
+        ? { key: table, value: rawFirstCell }
+        : rows.map((r) => {
+            const rowObj: Record<string, any> = {}
+            if (r) {
+              cols.forEach((col, idx) => {
+                rowObj[col.name] = r[idx]
+              })
+            }
+            return rowObj
+          })
+
+    return {
+      type: "data",
+      jsonString: JSON.stringify(fallbackObj, null, 2),
+      rawString:
+        typeof rawFirstCell === "string"
+          ? rawFirstCell
+          : JSON.stringify(fallbackObj, null, 2),
+      itemCount: rows.length,
+    }
+  }, [isRedis, queryResult, table, internalDetails])
+
+  const redisFilteredContent = useMemo(() => {
+    const content =
+      redisViewMode === "json"
+        ? redisData?.jsonString || ""
+        : redisData?.rawString || ""
+    if (!content) return ""
+    if (!gridFilter.trim()) return content
+    const lower = gridFilter.toLowerCase()
+    const lines = content.split("\n")
+    const matched = lines.filter((l) => l.toLowerCase().includes(lower))
+    return matched.length > 0
+      ? matched.join("\n")
+      : `// No lines matching "${gridFilter}"`
+  }, [redisViewMode, redisData?.jsonString, redisData?.rawString, gridFilter])
+
+  const handleCopyContent = useCallback(async () => {
+    const textToCopy =
+      (gridFilter.trim()
+        ? redisFilteredContent
+        : redisViewMode === "json"
+          ? redisData?.jsonString
+          : redisData?.rawString) ??
+      redisFilteredContent ??
+      ""
+
+    if (textToCopy === undefined || textToCopy === null) return
+
+    const success = await copyToClipboard(textToCopy)
+    if (success) {
+      setIsContentCopied(true)
+      setTimeout(() => setIsContentCopied(false), 2000)
+    }
+  }, [
+    gridFilter,
+    redisFilteredContent,
+    redisViewMode,
+    redisData?.jsonString,
+    redisData?.rawString,
+  ])
+
+  const keyTypeDisplay = useMemo(() => {
+    const rawType = internalDetails?.table?.type || redisData?.type || "STRING"
+    return rawType.toUpperCase()
+  }, [internalDetails?.table?.type, redisData?.type])
+
+  const keyTtlDisplay = useMemo(() => {
+    if (!internalDetails?.ddl) return "persisted"
+    const match = internalDetails.ddl.match(/TTL:\s*([^\n\r]+)/i)
+    return match ? match[1].trim() : "persisted"
+  }, [internalDetails?.ddl])
+
+  const highlightJson = useCallback((jsonStr: string) => {
+    if (!jsonStr) return null
+
+    const lines = jsonStr.split("\n")
+    return lines.map((line, idx) => {
+      const tokenRegex =
+        /("(?:[^"\\]|\\.)*")(?=\s*:)|("(?:[^"\\]|\\.)*")|(-?\b\d+(?:\.\d+)?(?:[eE][+-]?\d+)?\b)|\b(true|false|null)\b/g
+
+      let lastIndex = 0
+      const elements: React.ReactNode[] = []
+      let match: RegExpExecArray | null
+
+      while ((match = tokenRegex.exec(line)) !== null) {
+        if (match.index > lastIndex) {
+          elements.push(line.slice(lastIndex, match.index))
+        }
+        const [, keyToken, strToken, numToken, boolOrNull] = match
+        if (keyToken) {
+          elements.push(
+            <span key={match.index} className="text-[#4FA39C] font-semibold">
+              {keyToken}
+            </span>,
+          )
+        } else if (strToken) {
+          elements.push(
+            <span key={match.index} className="text-[#7E9F85]">
+              {strToken}
+            </span>,
+          )
+        } else if (numToken) {
+          elements.push(
+            <span key={match.index} className="text-[#E6B450]">
+              {numToken}
+            </span>,
+          )
+        } else if (boolOrNull) {
+          elements.push(
+            <span
+              key={match.index}
+              className={
+                boolOrNull === "null"
+                  ? "text-faint italic"
+                  : "text-[#B892D1] font-semibold"
+              }
+            >
+              {boolOrNull}
+            </span>,
+          )
+        }
+        lastIndex = tokenRegex.lastIndex
+      }
+
+      if (lastIndex < line.length) {
+        elements.push(line.slice(lastIndex))
+      }
+
+      return (
+        <div
+          key={idx}
+          className="flex hover:bg-elevated/40 px-1 py-0.5 rounded leading-5"
+        >
+          <span className="select-none text-faint w-7 text-right pr-2 shrink-0 font-mono text-[11px] opacity-60">
+            {idx + 1}
+          </span>
+          <span className="flex-1 whitespace-pre-wrap break-all">
+            {elements}
+          </span>
+        </div>
+      )
+    })
+  }, [])
+
+  const renderRawString = useCallback((rawStr: string) => {
+    if (!rawStr) return <span className="text-faint italic font-mono text-xs">(empty string)</span>
+
+    const lines = rawStr.split("\n")
+    return lines.map((line, idx) => (
+      <div
+        key={idx}
+        className="flex hover:bg-elevated/40 px-1 py-0.5 rounded leading-5 font-mono text-xs"
+      >
+        <span className="select-none text-faint w-7 text-right pr-2 shrink-0 font-mono text-[11px] opacity-60">
+          {idx + 1}
+        </span>
+        <span className="flex-1 whitespace-pre-wrap break-all text-secondary">
+          {line || "\u00A0"}
+        </span>
+      </div>
+    ))
+  }, [])
 
   // Primary key introspection
   const primaryKeyCols = useMemo(() => {
@@ -1110,8 +1448,24 @@ export const TableView: React.FC<TableViewProps> = ({
     }
   }
 
-  // CSV Export
+  // CSV / JSON Export
   const handleExportCsv = () => {
+    if (isRedis) {
+      if (!redisData?.jsonString) return
+      const blob = new Blob([redisData.jsonString], {
+        type: "application/json;charset=utf-8;",
+      })
+      const url = URL.createObjectURL(blob)
+      const link = document.createElement("a")
+      link.href = url
+      link.download = `${table}_${new Date().toISOString().slice(0, 10)}.json`
+      document.body.appendChild(link)
+      link.click()
+      document.body.removeChild(link)
+      URL.revokeObjectURL(url)
+      return
+    }
+
     if (!queryResult?.columns || filteredGridRows.length === 0) return
     const colNames = queryResult.columns.map((c) => c.name)
     const rowValues = filteredGridRows.map((item) =>
@@ -1135,10 +1489,15 @@ export const TableView: React.FC<TableViewProps> = ({
         selectedRowKeysCount={selectedRowKeys.size}
         pendingChangeCount={pendingChangeCount}
         isCommitting={isCommitting}
-        filteredRowCount={filteredGridRows.length}
+        filteredRowCount={
+          isRedis
+            ? redisData?.itemCount ?? (queryResult?.rows?.length || 0)
+            : filteredGridRows.length
+        }
         gridFilter={gridFilter}
         isConsoleOpen={isConsoleOpen}
         isGridMaximized={isGridMaximized}
+        isRedis={isRedis}
         onRun={() => handleRun()}
         onRefreshClick={handleRefreshClick}
         onStop={onStop}
@@ -1170,8 +1529,9 @@ export const TableView: React.FC<TableViewProps> = ({
       />
 
       {/* 3. Banners & Notifications */}
-      {/* No Primary Key Warning Banner */}
-      {!hasPrimaryKey &&
+      {/* No Primary Key Warning Banner (omitted for Redis) */}
+      {!isRedis &&
+        !hasPrimaryKey &&
         queryResult &&
         queryResult.columns &&
         queryResult.columns.length > 0 && (
@@ -1228,11 +1588,161 @@ export const TableView: React.FC<TableViewProps> = ({
         </div>
       )}
 
-      {/* 4. Interactive Data Grid */}
-      <div
-        ref={gridContainerRef}
-        className="flex-1 overflow-auto bg-base relative"
-      >
+      {/* 4. Interactive Data View: Redis Read-Only JSON Viewer vs Relational Data Grid */}
+      {isRedis ? (
+        <div className="flex-1 flex flex-col min-h-0 bg-base overflow-hidden">
+          {/* Key Metadata Header Pill Bar */}
+          <div className="px-3 py-1.5 bg-surface/90 border-b border-border-base flex items-center justify-between shrink-0 gap-2 flex-wrap text-xs">
+            <div className="flex items-center gap-2 overflow-hidden min-w-0 max-w-full">
+              <div
+                className="flex items-center gap-1.5 px-2 py-0.5 rounded bg-elevated border border-border-base text-primary font-mono text-xs max-w-[280px] sm:max-w-[380px] md:max-w-[480px]"
+                title={table}
+              >
+                <Key className="w-3.5 h-3.5 text-status-warning shrink-0" />
+                <span className="font-semibold truncate">{table}</span>
+              </div>
+              <span className="px-2 py-0.5 rounded bg-[#4FA39C]/15 text-accent border border-[#4FA39C]/25 text-[10px] font-mono uppercase font-bold tracking-wider shrink-0">
+                {keyTypeDisplay}
+              </span>
+              <span className="px-2 py-0.5 rounded bg-base text-secondary border border-border-base text-[10px] font-mono shrink-0">
+                DB {database || "0"}
+              </span>
+              <span className="px-2 py-0.5 rounded bg-base text-secondary border border-border-base text-[10px] font-mono shrink-0">
+                TTL: {keyTtlDisplay}
+              </span>
+            </div>
+
+            <div className="flex items-center gap-2 shrink-0">
+              {/* Data View Mode Dropdown: JSON vs string */}
+              <div className="relative" ref={modeDropdownRef}>
+                <button
+                  type="button"
+                  onClick={() => setIsModeDropdownOpen(!isModeDropdownOpen)}
+                  className="flex items-center gap-1.5 px-2 py-0.5 rounded bg-base border border-border-base hover:border-border-hover text-xs font-mono text-primary transition cursor-pointer select-none"
+                  title="Switch data view mode"
+                >
+                  <span className="font-medium text-accent">
+                    {redisViewMode === "json" ? "JSON" : "string"}
+                  </span>
+                  <ChevronDown
+                    className={`w-3 h-3 text-muted transition-transform duration-150 ${
+                      isModeDropdownOpen ? "rotate-180" : ""
+                    }`}
+                  />
+                </button>
+
+                {isModeDropdownOpen && (
+                  <div className="absolute top-full right-0 mt-1 w-28 rounded-md bg-surface border border-border-base shadow-xl py-1 z-50 text-xs font-mono animate-in fade-in duration-75">
+                    <button
+                      type="button"
+                      onClick={() => {
+                        setRedisViewMode("json")
+                        setIsModeDropdownOpen(false)
+                      }}
+                      className={`w-full text-left px-2.5 py-1.5 flex items-center justify-between hover:bg-hover transition cursor-pointer ${
+                        redisViewMode === "json"
+                          ? "text-accent font-semibold bg-elevated/40"
+                          : "text-primary"
+                      }`}
+                    >
+                      <span>JSON</span>
+                      {redisViewMode === "json" && (
+                        <Check className="w-3.5 h-3.5 text-accent shrink-0" />
+                      )}
+                    </button>
+                    <button
+                      type="button"
+                      onClick={() => {
+                        setRedisViewMode("string")
+                        setIsModeDropdownOpen(false)
+                      }}
+                      className={`w-full text-left px-2.5 py-1.5 flex items-center justify-between hover:bg-hover transition cursor-pointer ${
+                        redisViewMode === "string"
+                          ? "text-accent font-semibold bg-elevated/40"
+                          : "text-primary"
+                      }`}
+                    >
+                      <span>string</span>
+                      {redisViewMode === "string" && (
+                        <Check className="w-3.5 h-3.5 text-accent shrink-0" />
+                      )}
+                    </button>
+                  </div>
+                )}
+              </div>
+
+              {/* Icon-only Copy Button */}
+              <button
+                type="button"
+                onClick={handleCopyContent}
+                className="p-1.5 rounded bg-elevated hover:bg-hover text-primary border border-border-base transition cursor-pointer flex items-center justify-center shrink-0"
+                title={
+                  isContentCopied
+                    ? "Copied to clipboard!"
+                    : redisViewMode === "json"
+                      ? "Copy formatted JSON"
+                      : "Copy raw string"
+                }
+              >
+                {isContentCopied ? (
+                  <Check className="w-3.5 h-3.5 text-status-success" />
+                ) : (
+                  <Copy className="w-3.5 h-3.5 text-muted hover:text-primary" />
+                )}
+              </button>
+
+              <span className="px-2 py-0.5 rounded bg-elevated text-muted border border-border-base text-[10px] font-mono uppercase font-medium shrink-0">
+                READ ONLY
+              </span>
+            </div>
+          </div>
+
+          {/* JSON / String Viewer Body */}
+          <div className="flex-1 overflow-auto px-2 py-1.5 font-mono text-xs select-text">
+            {redisData ? (
+              <div className="font-mono text-xs leading-relaxed text-primary">
+                {redisViewMode === "json"
+                  ? highlightJson(redisFilteredContent)
+                  : renderRawString(redisFilteredContent)}
+              </div>
+            ) : !isConnected ? (
+              <div className="h-full flex flex-col items-center justify-center text-center p-6 text-muted">
+                <Database className="w-8 h-8 text-faint mb-2.5 opacity-60" />
+                <p className="text-xs text-primary font-medium">
+                  Redis connection is inactive
+                </p>
+                <p className="text-[11px] text-muted mt-1 max-w-sm">
+                  Click Connect or Run to activate the connection and load key data for &ldquo;{table}&rdquo;.
+                </p>
+                <button
+                  type="button"
+                  onClick={() => (onConnect ? onConnect() : handleRun())}
+                  className="mt-3.5 px-3 py-1.5 rounded bg-elevated hover:bg-hover text-primary border border-border-base font-medium text-xs transition cursor-pointer flex items-center gap-1.5"
+                >
+                  <Play className="w-3 h-3 text-accent fill-accent" />
+                  <span>Connect &amp; Load Key</span>
+                </button>
+              </div>
+            ) : isExecuting ? (
+              <div className="h-full flex items-center justify-center p-6 text-muted gap-2">
+                <Loader2 className="w-4 h-4 animate-spin text-accent" />
+                <span>Fetching key data...</span>
+              </div>
+            ) : (
+              <div className="h-full flex flex-col items-center justify-center text-center p-6 text-muted">
+                <p className="text-xs">No value returned or key does not exist</p>
+                <p className="text-[11px] text-faint mt-0.5">
+                  Click Run to query key
+                </p>
+              </div>
+            )}
+          </div>
+        </div>
+      ) : (
+        <div
+          ref={gridContainerRef}
+          className="flex-1 overflow-auto bg-base relative"
+        >
         {queryResult &&
         queryResult.columns &&
         queryResult.columns.length > 0 ? (
@@ -1750,6 +2260,7 @@ export const TableView: React.FC<TableViewProps> = ({
           </div>
         )}
       </div>
+      )}
     </div>
   )
 }
