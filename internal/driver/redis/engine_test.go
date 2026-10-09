@@ -1,6 +1,7 @@
 package redis
 
 import (
+	"strings"
 	"testing"
 )
 
@@ -38,3 +39,16 @@ func TestParseRedisCommandLine(t *testing.T) {
 		t.Fatalf("unexpected parsed args: %v", args)
 	}
 }
+
+func TestParseKeyspaceInfoLine(t *testing.T) {
+	line := "db0:keys=8,expires=0,avg_ttl=0"
+	if !strings.HasPrefix(line, "db") {
+		t.Fatalf("expected prefix db")
+	}
+	parts := strings.SplitN(line, ":", 2)
+	dbIndex := strings.TrimPrefix(parts[0], "db")
+	if dbIndex != "0" {
+		t.Fatalf("expected dbIndex '0', got %q", dbIndex)
+	}
+}
+

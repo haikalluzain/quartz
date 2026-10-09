@@ -134,13 +134,13 @@ func (e *RedisEngine) ListDatabases(ctx context.Context) ([]domain.DatabaseInfo,
 		if strings.HasPrefix(line, "db") {
 			parts := strings.SplitN(line, ":", 2)
 			if len(parts) == 2 {
-				dbName := parts[0]
+				dbIndex := strings.TrimPrefix(parts[0], "db")
 				// parse keys=...
 				subParts := strings.Split(parts[1], ",")
 				for _, sp := range subParts {
 					if strings.HasPrefix(sp, "keys=") {
 						count := strings.TrimPrefix(sp, "keys=")
-						keyCounts[dbName] = fmt.Sprintf("%s keys", count)
+						keyCounts[dbIndex] = fmt.Sprintf("%s keys", count)
 					}
 				}
 			}
@@ -150,7 +150,7 @@ func (e *RedisEngine) ListDatabases(ctx context.Context) ([]domain.DatabaseInfo,
 	currentDBIndex := parseRedisDB(e.config.Database)
 	var databases []domain.DatabaseInfo
 	for i := 0; i < 16; i++ {
-		dbName := fmt.Sprintf("db%d", i)
+		dbName := fmt.Sprintf("%d", i)
 		count, exists := keyCounts[dbName]
 		if !exists {
 			count = "0 keys"
@@ -172,7 +172,7 @@ func (e *RedisEngine) ListSchemas(ctx context.Context) ([]domain.SchemaInfo, err
 	}
 
 	dbsize, _ := client.DBSize(ctx).Result()
-	dbName := fmt.Sprintf("db%d", parseRedisDB(e.config.Database))
+	dbName := fmt.Sprintf("%d", parseRedisDB(e.config.Database))
 
 	return []domain.SchemaInfo{
 		{
@@ -345,6 +345,95 @@ func (e *RedisEngine) ExecuteQuery(ctx context.Context, query string, opts domai
 
 	cmdName := strings.ToUpper(args[0])
 	start := time.Now()
+
+	// Polymorphic key fetching when GET <key> is invoked on non-string keys
+	if cmdName == "GET" && len(args) == 2 {
+		key := args[1]
+		keyType, typeErr := client.Type(ctx, key).Result()
+		if typeErr == nil && keyType != "" && keyType != "string" && keyType != "none" {
+			switch keyType {
+			case "hash":
+				res, err := client.HGetAll(ctx, key).Result()
+				duration := float64(time.Since(start).Microseconds()) / 1000.0
+				if err != nil {
+					return &domain.QueryResult{DurationMs: duration, ExecutionError: err.Error()}, err
+				}
+				columns := []domain.ColumnDef{
+					{Name: "Field", DataType: "string"},
+					{Name: "Value", DataType: "string"},
+				}
+				var rows [][]any
+				for k, v := range res {
+					rows = append(rows, []any{k, v})
+				}
+				return &domain.QueryResult{
+					Columns:      columns,
+					Rows:         rows,
+					RowsAffected: int64(len(rows)),
+					DurationMs:   duration,
+				}, nil
+			case "list":
+				res, err := client.LRange(ctx, key, 0, -1).Result()
+				duration := float64(time.Since(start).Microseconds()) / 1000.0
+				if err != nil {
+					return &domain.QueryResult{DurationMs: duration, ExecutionError: err.Error()}, err
+				}
+				columns := []domain.ColumnDef{
+					{Name: "Index", DataType: "integer"},
+					{Name: "Value", DataType: "string"},
+				}
+				var rows [][]any
+				for idx, item := range res {
+					rows = append(rows, []any{idx + 1, item})
+				}
+				return &domain.QueryResult{
+					Columns:      columns,
+					Rows:         rows,
+					RowsAffected: int64(len(rows)),
+					DurationMs:   duration,
+				}, nil
+			case "set":
+				res, err := client.SMembers(ctx, key).Result()
+				duration := float64(time.Since(start).Microseconds()) / 1000.0
+				if err != nil {
+					return &domain.QueryResult{DurationMs: duration, ExecutionError: err.Error()}, err
+				}
+				columns := []domain.ColumnDef{
+					{Name: "Member", DataType: "string"},
+				}
+				var rows [][]any
+				for _, item := range res {
+					rows = append(rows, []any{item})
+				}
+				return &domain.QueryResult{
+					Columns:      columns,
+					Rows:         rows,
+					RowsAffected: int64(len(rows)),
+					DurationMs:   duration,
+				}, nil
+			case "zset":
+				res, err := client.ZRangeWithScores(ctx, key, 0, -1).Result()
+				duration := float64(time.Since(start).Microseconds()) / 1000.0
+				if err != nil {
+					return &domain.QueryResult{DurationMs: duration, ExecutionError: err.Error()}, err
+				}
+				columns := []domain.ColumnDef{
+					{Name: "Member", DataType: "string"},
+					{Name: "Score", DataType: "float"},
+				}
+				var rows [][]any
+				for _, z := range res {
+					rows = append(rows, []any{fmt.Sprintf("%v", z.Member), z.Score})
+				}
+				return &domain.QueryResult{
+					Columns:      columns,
+					Rows:         rows,
+					RowsAffected: int64(len(rows)),
+					DurationMs:   duration,
+				}, nil
+			}
+		}
+	}
 
 	// Special handling for HGETALL to format as 2-column table
 	if cmdName == "HGETALL" && len(args) > 1 {
