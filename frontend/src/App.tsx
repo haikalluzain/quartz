@@ -2462,11 +2462,8 @@ export default function App() {
       {/* 3. Status Bar (Footer) */}
       <StatusBar
         activeConnection={activeConnectionId}
-        databaseName={
-          activeSource
-            ? `${activeSource.config.name} (${currentTabDb})`
-            : currentTabDb
-        }
+        connectionName={activeSource?.config?.name}
+        databaseName={currentTabDb}
         activeTable={
           activeTab &&
           (activeTab.type === "structure" || activeTab.type === "data")

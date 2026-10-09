@@ -2,6 +2,7 @@ import React from "react"
 
 interface StatusBarProps {
   activeConnection: string | null
+  connectionName?: string
   databaseName: string
   activeTable?: string
   activeTabTitle?: string
@@ -11,38 +12,54 @@ interface StatusBarProps {
 
 export const StatusBar: React.FC<StatusBarProps> = ({
   activeConnection,
+  connectionName,
   databaseName,
   activeTable,
   activeTabTitle,
   serverVersion,
   latencyMs,
 }) => {
+  // Determine if activeTabTitle is redundant with activeTable
+  const hasDistinctTabTitle = Boolean(
+    activeTabTitle &&
+      activeTabTitle !== activeTable &&
+      !activeTabTitle.startsWith(`${activeTable} [`) &&
+      !activeTabTitle.startsWith(`${activeTable} (`)
+  )
+
+  const displayName =
+    connectionName || (activeConnection ? "connected" : "disconnected")
+
   return (
     <footer className="h-7 border-t border-border-base bg-surface flex items-center justify-between px-5 text-[11px] text-muted select-none shrink-0 font-mono">
       {/* Left: Connection Breadcrumbs */}
-      <div className="flex items-center gap-2">
+      <div className="flex items-center gap-2 overflow-hidden whitespace-nowrap min-w-0">
         <span
           className={`w-1.5 h-1.5 rounded-full shrink-0 ${
             activeConnection ? "bg-status-success" : "bg-muted"
           }`}
         />
-        <span className="text-primary">
-          {activeConnection ? "local-pg" : "disconnected"}
+        <span className="text-primary truncate shrink-0">
+          {displayName}
         </span>
         {activeConnection && (
           <>
-            <span className="text-border-hover">›</span>
-            <span className="text-accent">{databaseName}</span>
-            {activeTable && (
+            {databaseName && (
               <>
-                <span className="text-border-hover">›</span>
-                <span className="text-secondary">{activeTable}</span>
+                <span className="text-border-hover shrink-0">›</span>
+                <span className="text-accent truncate shrink-0">{databaseName}</span>
               </>
             )}
-            {activeTabTitle && (
+            {activeTable && (
               <>
-                <span className="text-border-hover">›</span>
-                <span className="text-muted">{activeTabTitle}</span>
+                <span className="text-border-hover shrink-0">›</span>
+                <span className="text-secondary truncate shrink-0">{activeTable}</span>
+              </>
+            )}
+            {hasDistinctTabTitle && (
+              <>
+                <span className="text-border-hover shrink-0">›</span>
+                <span className="text-muted truncate shrink-0">{activeTabTitle}</span>
               </>
             )}
           </>
@@ -62,7 +79,7 @@ export const StatusBar: React.FC<StatusBarProps> = ({
             ? serverVersion.split(" ")[0] +
               " " +
               (serverVersion.split(" ")[1] || "")
-            : "PostgreSQL"}
+            : "Connected"}
         </span>
         <span className="text-border-hover">|</span>
         <span>UTF-8</span>

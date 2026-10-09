@@ -721,11 +721,38 @@ export const Sidebar: React.FC<SidebarProps> = ({
                               (source.config.engine || "")
                                 .toLowerCase()
                                 .includes("mariadb")
+                            const isRedis = (source.config.engine || "")
+                              .toLowerCase()
+                              .includes("redis")
+                            const isSchemaFlattened = isMySQL || isRedis
                             const dbNodeId = `db-${source.id}-${db.name}`
-                            const isDbOpen = isExpanded(dbNodeId, "db", db.name)
                             const dbSchemas = source.schemasByDb[db.name] || []
                             const dbTables =
                               source.tablesByDbAndSchema[db.name] || {}
+
+                            const flattenedSchemaName =
+                              dbSchemas.find((s) => s.name === db.name)
+                                ?.name ||
+                              dbSchemas[0]?.name ||
+                              db.name
+                            const tables =
+                              dbTables[flattenedSchemaName] ??
+                              dbTables[db.name] ??
+                              dbTables[""] ??
+                              Object.values(dbTables)[0]
+                            const isTablesLoaded = tables !== undefined
+
+                            const hasRedisKeys = isTablesLoaded
+                              ? tables.length > 0
+                              : dbSchemas[0]?.tableCount !== undefined
+                                ? (dbSchemas[0].tableCount || 0) > 0
+                                : db.sizePretty !== undefined
+                                  ? (parseInt(db.sizePretty, 10) || 0) > 0
+                                  : false
+
+                            const canExpandDb = isRedis ? hasRedisKeys : true
+                            const isDbOpen =
+                              canExpandDb && isExpanded(dbNodeId, "db", db.name)
 
                             const filteredSchemas = dbSchemas.filter((s) => {
                               if (!normalizedFilter) return true
@@ -753,7 +780,7 @@ export const Sidebar: React.FC<SidebarProps> = ({
                               const isSelected =
                                 selectedTable === tbl.name &&
                                 (selectedSchema === schemaName ||
-                                  (isMySQL &&
+                                  (isSchemaFlattened &&
                                     (selectedDatabase === db.name ||
                                       (!selectedDatabase &&
                                         db.name === source.config.database))))
@@ -791,57 +818,65 @@ export const Sidebar: React.FC<SidebarProps> = ({
                                     }`}
                                   >
                                     <div className="flex items-center gap-1.5 overflow-hidden flex-1 mr-1">
-                                      {/* Arrow toggle for structure categories */}
-                                      <button
-                                        onClick={(e) => {
-                                          e.stopPropagation()
-                                          const willOpen = !isTblOpen
-                                          toggleNode(tableNodeId, isTblOpen)
-                                          if (willOpen) {
-                                            onExpandTable(
-                                              source.id,
-                                              db.name,
-                                              schemaName,
-                                              tbl.name,
-                                            )
-                                          }
-                                        }}
-                                        className="p-0.5 text-muted hover:text-primary transition focus:outline-none"
-                                      >
-                                        {isTblOpen ? (
-                                          <ChevronDown className="w-2.5 h-2.5 text-muted shrink-0" />
-                                        ) : (
-                                          <ChevronRight className="w-2.5 h-2.5 text-muted shrink-0" />
-                                        )}
-                                      </button>
-                                      <TableIcon className="w-3 h-3 text-muted shrink-0" />
+                                      {/* Arrow toggle for structure categories (hidden for Redis keys) */}
+                                      {!isRedis && (
+                                        <button
+                                          onClick={(e) => {
+                                            e.stopPropagation()
+                                            const willOpen = !isTblOpen
+                                            toggleNode(tableNodeId, isTblOpen)
+                                            if (willOpen) {
+                                              onExpandTable(
+                                                source.id,
+                                                db.name,
+                                                schemaName,
+                                                tbl.name,
+                                              )
+                                            }
+                                          }}
+                                          className="p-0.5 text-muted hover:text-primary transition focus:outline-none"
+                                        >
+                                          {isTblOpen ? (
+                                            <ChevronDown className="w-2.5 h-2.5 text-muted shrink-0" />
+                                          ) : (
+                                            <ChevronRight className="w-2.5 h-2.5 text-muted shrink-0" />
+                                          )}
+                                        </button>
+                                      )}
+                                      {isRedis ? (
+                                        <Key className="w-3 h-3 text-status-warning shrink-0" />
+                                      ) : (
+                                        <TableIcon className="w-3 h-3 text-muted shrink-0" />
+                                      )}
                                       <span className="font-mono text-[11px] truncate">
                                         {tbl.name}
                                       </span>
                                     </div>
 
-                                    <div className="flex items-center gap-1">
-                                      <button
-                                        onClick={(e) => {
-                                          e.stopPropagation()
-                                          onQueryTable(
-                                            source.id,
-                                            db.name,
-                                            schemaName,
-                                            tbl.name,
-                                            source.config.engine,
-                                          )
-                                        }}
-                                        className="opacity-0 group-hover:opacity-100 p-0.5 text-muted hover:text-accent transition cursor-pointer focus:outline-none"
-                                        title="Select First 1,000 Rows"
-                                      >
-                                        <Play className="w-2.5 h-2.5 fill-current" />
-                                      </button>
-                                    </div>
+                                    {!isRedis && (
+                                      <div className="flex items-center gap-1">
+                                        <button
+                                          onClick={(e) => {
+                                            e.stopPropagation()
+                                            onQueryTable(
+                                              source.id,
+                                              db.name,
+                                              schemaName,
+                                              tbl.name,
+                                              source.config.engine,
+                                            )
+                                          }}
+                                          className="opacity-0 group-hover:opacity-100 p-0.5 text-muted hover:text-accent transition cursor-pointer focus:outline-none"
+                                          title="Select First 1,000 Rows"
+                                        >
+                                          <Play className="w-2.5 h-2.5 fill-current" />
+                                        </button>
+                                      </div>
+                                    )}
                                   </div>
 
-                                  {/* Category Counters Under Table (Columns, Keys, Indexes, Checks) */}
-                                  {isTblOpen && (
+                                  {/* Category Counters Under Table (Columns, Keys, Indexes, Checks - omitted for Redis) */}
+                                  {isTblOpen && !isRedis && (
                                     <div className="pl-2.5 border-l border-border-base ml-6 space-y-0.5 py-0.5 text-xs">
                                       {/* Columns */}
                                       <div
@@ -979,33 +1014,41 @@ export const Sidebar: React.FC<SidebarProps> = ({
                               )
                             }
 
+                            const isDbSelected =
+                              selectedDatabase === db.name &&
+                              (selectedSourceId === source.id ||
+                                (!selectedSourceId &&
+                                  source.status === "connected"))
+
                             return (
                               <div key={db.name} className="space-y-0.5">
                                 {/* Database Node */}
                                 <div
                                   className={`group flex items-center justify-between px-2 py-1 rounded cursor-pointer transition select-none outline-none ${
-                                    isDbOpen
+                                    isDbOpen || isDbSelected
                                       ? "bg-elevated text-primary font-medium"
                                       : "hover:bg-hover text-[#9B9A93] hover:text-primary"
                                   }`}
                                   onClick={() => {
-                                    const willOpen = !isDbOpen
-                                    toggleNode(dbNodeId, isDbOpen)
-                                    if (willOpen) {
-                                      onExpandDatabase(source.id, db.name)
-                                      if (isMySQL) {
-                                        onExpandSchema(
-                                          source.id,
-                                          db.name,
-                                          db.name,
-                                        )
+                                    if (canExpandDb) {
+                                      const willOpen = !isDbOpen
+                                      toggleNode(dbNodeId, isDbOpen)
+                                      if (willOpen) {
+                                        onExpandDatabase(source.id, db.name)
+                                        if (isSchemaFlattened) {
+                                          onExpandSchema(
+                                            source.id,
+                                            db.name,
+                                            db.name,
+                                          )
+                                        }
                                       }
                                     }
                                     if (onSwitchDatabase) {
                                       onSwitchDatabase(
                                         source.id,
                                         db.name,
-                                        isMySQL ? db.name : undefined,
+                                        isSchemaFlattened ? db.name : undefined,
                                       )
                                     }
                                   }}
@@ -1014,10 +1057,14 @@ export const Sidebar: React.FC<SidebarProps> = ({
                                   }
                                 >
                                   <div className="flex items-center gap-1.5 overflow-hidden flex-1 mr-2 min-w-0">
-                                    {isDbOpen ? (
-                                      <ChevronDown className="w-2.5 h-2.5 text-muted shrink-0" />
+                                    {canExpandDb ? (
+                                      isDbOpen ? (
+                                        <ChevronDown className="w-2.5 h-2.5 text-muted shrink-0" />
+                                      ) : (
+                                        <ChevronRight className="w-2.5 h-2.5 text-muted shrink-0" />
+                                      )
                                     ) : (
-                                      <ChevronRight className="w-2.5 h-2.5 text-muted shrink-0" />
+                                      <span className="w-2.5 h-2.5 shrink-0" />
                                     )}
                                     <Database className="w-3.5 h-3.5 text-accent shrink-0" />
                                     <span className="font-mono text-xs truncate">
@@ -1026,17 +1073,18 @@ export const Sidebar: React.FC<SidebarProps> = ({
                                   </div>
                                 </div>
 
-                                {/* MySQL / MariaDB: Directly list tables under database node (no duplicate schema child) */}
-                                {isDbOpen &&
-                                  isMySQL &&
+                                {/* Schema-flattened Engines (MySQL / MariaDB / Redis): Directly list tables/keys under database node */}
+                                {canExpandDb &&
+                                  isDbOpen &&
+                                  isSchemaFlattened &&
                                   (() => {
-                                    const mysqlSchemaName =
+                                    const flattenedSchemaName =
                                       dbSchemas.find((s) => s.name === db.name)
                                         ?.name ||
                                       dbSchemas[0]?.name ||
                                       db.name
                                     const tables =
-                                      dbTables[mysqlSchemaName] ??
+                                      dbTables[flattenedSchemaName] ??
                                       dbTables[db.name] ??
                                       dbTables[""] ??
                                       Object.values(dbTables)[0]
@@ -1064,25 +1112,33 @@ export const Sidebar: React.FC<SidebarProps> = ({
                                           source.status === "inactive" ||
                                           source.status === "error" ? (
                                             <div className="py-1 px-2 text-muted text-[11px] font-mono italic">
-                                              No cached tables
+                                              {isRedis
+                                                ? "No cached keys"
+                                                : "No cached tables"}
                                             </div>
                                           ) : (
                                             <div className="p-2 text-center text-muted flex items-center justify-center gap-1.5 text-xs">
                                               <Loader2 className="w-3.5 h-3.5 animate-spin text-accent" />
-                                              <span>Loading tables...</span>
+                                              <span>
+                                                {isRedis
+                                                  ? "Loading keys..."
+                                                  : "Loading tables..."}
+                                              </span>
                                             </div>
                                           )
                                         ) : filteredTables.length === 0 ? (
                                           <div className="py-1 px-2 text-muted text-[11px] font-mono italic">
                                             {filterText
                                               ? "No matches"
-                                              : "No tables"}
+                                              : isRedis
+                                                ? "No keys"
+                                                : "No tables"}
                                           </div>
                                         ) : (
                                           filteredTables.map((tbl) =>
                                             renderTableNode(
                                               tbl,
-                                              mysqlSchemaName,
+                                              flattenedSchemaName,
                                             ),
                                           )
                                         )}
@@ -1091,7 +1147,7 @@ export const Sidebar: React.FC<SidebarProps> = ({
                                   })()}
 
                                 {/* Multi-Schema Engines (PostgreSQL / SQLite / others): Schemas Under Database */}
-                                {isDbOpen && !isMySQL && (
+                                {isDbOpen && !isSchemaFlattened && (
                                   <div className="pl-3 border-l border-border-base ml-2.5 space-y-0.5 mt-0.5">
                                     {source.schemasByDb[db.name] ===
                                     undefined ? (
