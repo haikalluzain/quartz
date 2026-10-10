@@ -1,6 +1,7 @@
 import React, { useState, useMemo } from 'react';
 import { Copy, Check } from 'lucide-react';
 import { highlightSql } from '../utils/sqlHighlighter';
+import { copyToClipboard } from '../utils/clipboard';
 
 export interface SqlPreviewProps {
   sql: string;
@@ -17,10 +18,12 @@ export const SqlPreview: React.FC<SqlPreviewProps> = ({
 }) => {
   const [copied, setCopied] = useState(false);
 
-  const handleCopy = () => {
-    navigator.clipboard.writeText(sql);
-    setCopied(true);
-    setTimeout(() => setCopied(false), 2000);
+  const handleCopy = async () => {
+    const success = await copyToClipboard(sql);
+    if (success) {
+      setCopied(true);
+      setTimeout(() => setCopied(false), 2000);
+    }
   };
 
   const segments = useMemo(() => highlightSql(sql, isMySQL), [sql, isMySQL]);

@@ -33,6 +33,7 @@ import {
   generateDropIndexSql,
   generateDropConstraintSql,
 } from "../utils/ddlGenerator"
+import { copyToClipboard } from "../utils/clipboard"
 import {
   ColumnsSubTab,
   KeysSubTab,
@@ -119,10 +120,13 @@ export const TableStructureInspector: React.FC<
   const checkConstraints = constraints.filter((c) => c.type === "CHECK")
   const hasPrimaryKey = keyConstraints.some((c) => c.type === "PRIMARY KEY")
 
-  const handleCopyDdl = () => {
-    navigator.clipboard.writeText(ddl)
-    setCopied(true)
-    setTimeout(() => setCopied(false), 2000)
+  const handleCopyDdl = async () => {
+    if (!ddl) return
+    const success = await copyToClipboard(ddl)
+    if (success) {
+      setCopied(true)
+      setTimeout(() => setCopied(false), 2000)
+    }
   }
 
   const handleDropColumn = (colName: string) => {

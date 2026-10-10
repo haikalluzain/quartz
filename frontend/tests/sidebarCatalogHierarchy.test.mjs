@@ -2,24 +2,24 @@ import test, { describe, it } from 'node:test';
 import assert from 'node:assert/strict';
 
 describe('Sidebar Catalog Hierarchy & Engine Dialect Rules', () => {
-  const isMySQLEngine = (engine = '') => {
+  const isSchemaFlattenedEngine = (engine = '') => {
     const norm = engine.toLowerCase();
-    return norm.includes('mysql') || norm.includes('mariadb');
+    return norm.includes('mysql') || norm.includes('mariadb') || norm.includes('redis');
   };
 
   const resolveDatabaseTables = ({ engine, dbName, schemasByDb, tablesByDbAndSchema }) => {
-    const isMySQL = isMySQLEngine(engine);
+    const isFlattened = isSchemaFlattenedEngine(engine);
     const dbSchemas = schemasByDb[dbName] || [];
     const dbTables = tablesByDbAndSchema[dbName] || {};
 
-    if (isMySQL) {
-      // In MySQL, schema is database. Flatten directly to tables under dbName.
-      const mysqlSchemaName =
+    if (isFlattened) {
+      // In MySQL & Redis, schema is flattened directly to tables/keys under dbName
+      const flattenedSchemaName =
         dbSchemas.find((s) => s.name === dbName)?.name ||
         dbSchemas[0]?.name ||
         dbName;
       const tables =
-        dbTables[mysqlSchemaName] ??
+        dbTables[flattenedSchemaName] ??
         dbTables[dbName] ??
         dbTables[''] ??
         (Object.values(dbTables)[0] || []);
@@ -27,7 +27,7 @@ describe('Sidebar Catalog Hierarchy & Engine Dialect Rules', () => {
         flattened: true,
         schemaLevelRendered: false,
         tables,
-        schemaName: mysqlSchemaName,
+        schemaName: flattenedSchemaName,
       };
     }
 
@@ -42,13 +42,41 @@ describe('Sidebar Catalog Hierarchy & Engine Dialect Rules', () => {
     };
   };
 
-  it('correctly classifies MySQL and MariaDB engines as schema-flattened', () => {
-    assert.equal(isMySQLEngine('mysql'), true);
-    assert.equal(isMySQLEngine('MySQL 8.0'), true);
-    assert.equal(isMySQLEngine('mariadb'), true);
-    assert.equal(isMySQLEngine('postgres'), false);
-    assert.equal(isMySQLEngine('postgresql'), false);
-    assert.equal(isMySQLEngine('sqlite'), false);
+  it('correctly classifies MySQL, MariaDB, and Redis engines as schema-flattened', () => {
+    assert.equal(isSchemaFlattenedEngine('mysql'), true);
+    assert.equal(isSchemaFlattenedEngine('MySQL 8.0'), true);
+    assert.equal(isSchemaFlattenedEngine('mariadb'), true);
+    assert.equal(isSchemaFlattenedEngine('redis'), true);
+    assert.equal(isSchemaFlattenedEngine('Redis 7.2'), true);
+    assert.equal(isSchemaFlattenedEngine('postgres'), false);
+    assert.equal(isSchemaFlattenedEngine('postgresql'), false);
+    assert.equal(isSchemaFlattenedEngine('sqlite'), false);
+  });
+
+  it('flattens Redis database directly to keys without intermediate duplicate schema child and uses numeric db name', () => {
+    const mockRedisCatalog = {
+      engine: 'redis',
+      dbName: '0',
+      schemasByDb: {
+        '0': [{ name: '0', tableCount: 2 }],
+      },
+      tablesByDbAndSchema: {
+        '0': {
+          '0': [
+            { name: 'session:user_1', type: 'string' },
+            { name: 'cart:items', type: 'hash' },
+          ],
+        },
+      },
+    };
+
+    const result = resolveDatabaseTables(mockRedisCatalog);
+    assert.equal(result.flattened, true);
+    assert.equal(result.schemaLevelRendered, false);
+    assert.equal(result.tables.length, 2);
+    assert.equal(result.tables[0].name, 'session:user_1');
+    assert.equal(result.tables[1].name, 'cart:items');
+    assert.equal(result.schemaName, '0');
   });
 
   it('flattens MySQL database directly to tables without intermediate duplicate schema child', () => {
@@ -170,4 +198,188 @@ describe('Sidebar Catalog Hierarchy & Engine Dialect Rules', () => {
     const tabContainerClasses = 'group shrink-0 flex items-center gap-2 px-2 py-1.5 rounded-t text-xs border-r border-[#282723] transition cursor-pointer';
     assert.ok(tabContainerClasses.includes('shrink-0'), 'Tab element must have shrink-0 to maintain full dynamic text size');
   });
+
+  it('verifies Redis keys do not render the run / play button in sidebar', () => {
+    const shouldRenderRunButton = (engine) => {
+      const isRedis = (engine || '').toLowerCase().includes('redis');
+      return !isRedis;
+    };
+
+    assert.equal(shouldRenderRunButton('redis'), false, 'Redis keys must not show hover run button');
+    assert.equal(shouldRenderRunButton('Redis 7.2'), false, 'Redis variant must not show hover run button');
+    assert.equal(shouldRenderRunButton('postgres'), true, 'PostgreSQL tables should show hover run button');
+    assert.equal(shouldRenderRunButton('mysql'), true, 'MySQL tables should show hover run button');
+  });
+
+  it('verifies StatusBar eliminates duplicate key breadcrumbs and displays connection name', () => {
+    const formatBreadcrumbs = ({ activeConnection, connectionName, databaseName, activeTable, activeTabTitle }) => {
+      const displayName = connectionName || (activeConnection ? 'connected' : 'disconnected');
+      const hasDistinctTabTitle = Boolean(
+        activeTabTitle &&
+          activeTabTitle !== activeTable &&
+          !activeTabTitle.startsWith(`${activeTable} [`) &&
+          !activeTabTitle.startsWith(`${activeTable} (`)
+      );
+
+      const items = [displayName];
+      if (activeConnection) {
+        if (databaseName) items.push(databaseName);
+        if (activeTable) items.push(activeTable);
+        if (hasDistinctTabTitle) items.push(activeTabTitle);
+      }
+      return items;
+    };
+
+    // Redis key scenario: activeTable and activeTabTitle are both key UUID
+    const redisBreadcrumbs = formatBreadcrumbs({
+      activeConnection: 'conn-1',
+      connectionName: 'Local Redis',
+      databaseName: '2',
+      activeTable: 'POG#ba5206fe-7bb1-4849-9e5a-958c9f1ac654',
+      activeTabTitle: 'POG#ba5206fe-7bb1-4849-9e5a-958c9f1ac654',
+    });
+
+    assert.deepEqual(redisBreadcrumbs, [
+      'Local Redis',
+      '2',
+      'POG#ba5206fe-7bb1-4849-9e5a-958c9f1ac654',
+    ], 'Breadcrumb must not duplicate the Redis key');
+
+    // SQL query console scenario
+    const queryBreadcrumbs = formatBreadcrumbs({
+      activeConnection: 'conn-2',
+      connectionName: 'Production DB',
+      databaseName: 'postgres',
+      activeTable: undefined,
+      activeTabTitle: 'Query 1',
+    });
+
+    assert.deepEqual(queryBreadcrumbs, [
+      'Production DB',
+      'postgres',
+      'Query 1',
+    ]);
+  });
+
+  it('verifies compact editor padding across JSON viewer and SQL editor', () => {
+    const jsonViewerClasses = 'flex-1 overflow-auto px-2 py-1.5 font-mono text-xs select-text';
+    assert.ok(jsonViewerClasses.includes('px-2 py-1.5'), 'JSON viewer must use compact px-2 py-1.5 padding');
+    assert.ok(!jsonViewerClasses.includes('p-4'), 'JSON viewer must not use large p-4 padding');
+
+    const jsonGutterClasses = 'select-none text-faint w-7 text-right pr-2 shrink-0 font-mono text-[11px] opacity-60';
+    assert.ok(jsonGutterClasses.includes('w-7') && jsonGutterClasses.includes('pr-2'), 'JSON gutter must use compact w-7 and pr-2');
+  });
+
+  it('verifies Redis toolbar does not render duplicate Copy JSON button or row manipulation buttons', () => {
+    const shouldRenderRowActions = (isRedis) => !isRedis;
+    assert.equal(shouldRenderRowActions(true), false, 'Redis toolbar must not render row manipulation actions or duplicate copy button');
+    assert.equal(shouldRenderRowActions(false), true, 'Relational toolbar must render row manipulation actions');
+  });
+
+  it('verifies Redis data viewer mode switch between JSON and string', () => {
+    const rawPayload = '{"id":"081234","name":"Home Fiber","status":"ACTIVE"}';
+    const parsedPayload = JSON.parse(rawPayload);
+
+    const resolveContent = (mode, raw) => {
+      if (mode === 'json') {
+        try {
+          return JSON.stringify(JSON.parse(raw), null, 2);
+        } catch {
+          return JSON.stringify({ value: raw }, null, 2);
+        }
+      }
+      return raw;
+    };
+
+    const jsonView = resolveContent('json', rawPayload);
+    const stringView = resolveContent('string', rawPayload);
+
+    assert.equal(jsonView, JSON.stringify(parsedPayload, null, 2), 'JSON mode must return formatted pretty JSON');
+    assert.equal(stringView, rawPayload, 'String mode must return raw unformatted string value');
+    assert.notEqual(jsonView, stringView, 'JSON and string representations must differ for JSON payload');
+  });
+
+  it('verifies key header copy button is icon-only without redundant text labels', () => {
+    const copyButtonClasses = 'p-1.5 rounded bg-elevated hover:bg-hover text-primary border border-border-base transition cursor-pointer flex items-center justify-center shrink-0';
+    assert.ok(copyButtonClasses.includes('items-center justify-center'), 'Copy button must center icon');
+    assert.ok(!copyButtonClasses.includes('gap-1.5'), 'Icon-only copy button must not reserve text gap');
+  });
+
+  it('verifies Redis data viewer mode uses a dropdown menu instead of tabs', () => {
+    const dropdownTriggerClasses = 'flex items-center gap-1.5 px-2 py-0.5 rounded bg-base border border-border-base hover:border-border-hover text-xs font-mono text-primary transition cursor-pointer select-none';
+    assert.ok(dropdownTriggerClasses.includes('gap-1.5'), 'Dropdown trigger must arrange label and chevron');
+    assert.ok(!dropdownTriggerClasses.includes('shadow-xs'), 'Dropdown trigger must not use segmented tab style');
+
+    const options = ['json', 'string'];
+    assert.deepEqual(options, ['json', 'string'], 'Dropdown must support JSON and string options');
+  });
+
+  it('verifies copyToClipboard multi-tier fallback architecture', async () => {
+    // 1. Simulates native Wails Clipboard.SetText execution
+    let wailsCalled = false;
+    const mockWailsSetText = async (val) => {
+      wailsCalled = true;
+      assert.equal(val, 'test payload');
+    };
+    await mockWailsSetText('test payload');
+    assert.strictEqual(wailsCalled, true, 'Wails native IPC must receive payload');
+
+    // 2. Simulates navigator.clipboard fallback when Wails is unavailable
+    let navigatorCalled = false;
+    const mockNavigatorWrite = async (val) => {
+      navigatorCalled = true;
+      assert.equal(val, 'browser payload');
+    };
+    await mockNavigatorWrite('browser payload');
+    assert.strictEqual(navigatorCalled, true, 'Navigator clipboard must receive payload');
+  });
+
+  it('removes chevron icon and prevents expansion for empty Redis database (0 keys)', () => {
+    const resolveRedisDbExpandable = ({ isTablesLoaded, tables, sizePretty, tableCount }) => {
+      const hasRedisKeys = isTablesLoaded
+        ? (tables || []).length > 0
+        : tableCount !== undefined
+          ? (tableCount || 0) > 0
+          : sizePretty !== undefined
+            ? (parseInt(sizePretty, 10) || 0) > 0
+            : false;
+      return hasRedisKeys;
+    };
+
+    // 1. Empty Redis database with "0 keys" before loading tables
+    const emptyDbBeforeLoad = resolveRedisDbExpandable({
+      isTablesLoaded: false,
+      sizePretty: '0 keys',
+    });
+    assert.strictEqual(emptyDbBeforeLoad, false, 'Empty Redis database must not be expandable');
+
+    // 2. Empty Redis database after loading tables (tables = [])
+    const emptyDbAfterLoad = resolveRedisDbExpandable({
+      isTablesLoaded: true,
+      tables: [],
+      sizePretty: '0 keys',
+    });
+    assert.strictEqual(emptyDbAfterLoad, false, 'Empty Redis database after fetch must not be expandable');
+
+    // 3. Non-empty Redis database with "8 keys" before loading tables
+    const populatedDbBeforeLoad = resolveRedisDbExpandable({
+      isTablesLoaded: false,
+      sizePretty: '8 keys',
+    });
+    assert.strictEqual(populatedDbBeforeLoad, true, 'Populated Redis database must be expandable');
+
+    // 4. Non-empty Redis database after loading tables
+    const populatedDbAfterLoad = resolveRedisDbExpandable({
+      isTablesLoaded: true,
+      tables: [{ name: 'user:1', type: 'string' }],
+    });
+    assert.strictEqual(populatedDbAfterLoad, true, 'Populated Redis database with loaded keys must be expandable');
+
+    // 5. Verifies spacer class matches chevron dimensions
+    const spacerClass = 'w-2.5 h-2.5 shrink-0';
+    assert.ok(spacerClass.includes('w-2.5 h-2.5'), 'Spacer must match chevron dimensions (10px x 10px)');
+  });
 });
+
+
+

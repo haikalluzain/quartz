@@ -22,6 +22,7 @@ import {
 import { ConnectedDataSource } from "../../types/database"
 import { Workspace } from "../../types/workspace"
 import { ContextMenuItem } from "../ContextMenu"
+import { copyToClipboard } from "../../utils/clipboard"
 
 export interface DataSourceMenuOptions {
   source: ConnectedDataSource
@@ -193,7 +194,9 @@ export function buildDatabaseContextMenu(options: DatabaseMenuOptions): ContextM
     {
       label: "Copy Database Name",
       icon: <Copy className="w-3.5 h-3.5" />,
-      onClick: () => navigator.clipboard.writeText(db.name),
+      onClick: () => {
+        void copyToClipboard(db.name)
+      },
     },
     { divider: true },
     {
@@ -258,7 +261,9 @@ export function buildSchemaContextMenu(options: SchemaMenuOptions): ContextMenuI
     {
       label: "Copy Qualified Name",
       icon: <Copy className="w-3.5 h-3.5" />,
-      onClick: () => navigator.clipboard.writeText(`"${sc.name}"`),
+      onClick: () => {
+        void copyToClipboard(`"${sc.name}"`)
+      },
     },
     { divider: true },
     {
@@ -366,7 +371,9 @@ export function buildTableContextMenu(options: TableMenuOptions): ContextMenuIte
     {
       label: "Copy Qualified Name",
       icon: <Copy className="w-3.5 h-3.5" />,
-      onClick: () => navigator.clipboard.writeText(qualifiedName),
+      onClick: () => {
+        void copyToClipboard(qualifiedName)
+      },
     },
     { divider: true },
     {
@@ -413,9 +420,9 @@ export function buildTableContextMenu(options: TableMenuOptions): ContextMenuIte
           onClick: () => {
             const cached = tableDetailsCache[`${schemaName}.${table.name}`]
             if (cached?.ddl) {
-              navigator.clipboard.writeText(cached.ddl)
+              void copyToClipboard(cached.ddl)
             } else {
-              navigator.clipboard.writeText(
+              void copyToClipboard(
                 `-- Introspecting DDL for ${qualifiedName}...\nSELECT * FROM ${qualifiedName};`,
               )
             }
