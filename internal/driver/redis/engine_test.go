@@ -52,3 +52,22 @@ func TestParseKeyspaceInfoLine(t *testing.T) {
 	}
 }
 
+func TestParseRedisCommandLineWithEscapedQuotes(t *testing.T) {
+	input := `SET "user:profile" "{\"name\":\"John \\\"The Boss\\\"\",\"active\":true}"`
+	args := parseRedisCommandLine(input)
+	if len(args) != 3 {
+		t.Fatalf("expected 3 arguments, got %d: %v", len(args), args)
+	}
+	if args[0] != "SET" {
+		t.Errorf("expected command 'SET', got %q", args[0])
+	}
+	if args[1] != "user:profile" {
+		t.Errorf("expected key 'user:profile', got %q", args[1])
+	}
+	expectedJSON := `{"name":"John \"The Boss\"","active":true}`
+	if args[2] != expectedJSON {
+		t.Errorf("expected JSON payload %q, got %q", expectedJSON, args[2])
+	}
+}
+
+

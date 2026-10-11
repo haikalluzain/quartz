@@ -289,9 +289,19 @@ func parseRedisCommandLine(input string) []string {
 	var current strings.Builder
 	inQuotes := false
 	quoteChar := byte(0)
+	escaped := false
 
 	for i := 0; i < len(input); i++ {
 		ch := input[i]
+		if escaped {
+			current.WriteByte(ch)
+			escaped = false
+			continue
+		}
+		if ch == '\\' {
+			escaped = true
+			continue
+		}
 		if inQuotes {
 			if ch == quoteChar {
 				inQuotes = false
@@ -311,6 +321,9 @@ func parseRedisCommandLine(input string) []string {
 				current.WriteByte(ch)
 			}
 		}
+	}
+	if escaped {
+		current.WriteByte('\\')
 	}
 	if current.Len() > 0 {
 		args = append(args, current.String())
