@@ -1472,6 +1472,8 @@ export default function App() {
     schemaName: string,
     tblName: string,
     engineOverride?: string,
+    limit: number = 100,
+    initialEdit?: boolean,
   ) => {
     setActiveConnectionId(sourceId)
     setSelectedDatabases((prev) => ({ ...prev, [sourceId]: dbName }))
@@ -1536,6 +1538,11 @@ export default function App() {
 
     const existingTab = tabs.find((t) => t.id === tabId)
     if (existingTab) {
+      if (initialEdit && !existingTab.initialEdit) {
+        setTabs((prev) =>
+          prev.map((t) => (t.id === tabId ? { ...t, initialEdit: true } : t)),
+        )
+      }
       setActiveTabId(existingTab.id)
     } else {
       const newTab: TabItem = {
@@ -1547,6 +1554,7 @@ export default function App() {
         schemaName,
         tableName: tblName,
         query: sql,
+        initialEdit: !!initialEdit,
       }
       setTabs([...tabs, newTab])
       setActiveTabId(newTab.id)
@@ -1729,7 +1737,7 @@ export default function App() {
     dbName: string,
     keyName: string,
   ) => {
-    handleQueryTable(sourceId, dbName, dbName, keyName, "redis")
+    handleQueryTable(sourceId, dbName, dbName, keyName, "redis", 100, true)
   }
 
   const handleRequestSetTtl = (
@@ -1803,6 +1811,15 @@ export default function App() {
         return t
       }),
     )
+    // Synchronize activeTabId if active tab was the renamed key
+    setActiveTabId((prev) => {
+      if (!prev) return prev
+      const oldPrefix = `tab-data-${sourceId}-${dbName}-`
+      if (prev.startsWith(oldPrefix) && prev.endsWith(`-${keyName}`)) {
+        return prev.slice(0, prev.length - keyName.length) + newKeyName
+      }
+      return prev
+    })
     await loadSchemasForDatabase(sourceId, dbName)
   }
 
@@ -1814,10 +1831,10 @@ export default function App() {
     const cmd = buildDeleteKeyCommand(keyName)
     setConfirmModalConfig({
       isOpen: true,
-      title: "Delete Redis Key",
-      message: `Are you sure you want to permanently delete key "${keyName}" from database ${dbName}? This action cannot be undone.`,
+      title: "Drop Redis Key",
+      message: `Are you sure you want to permanently drop key "${keyName}" from database ${dbName}? This action cannot be undone.`,
       sql: cmd,
-      confirmLabel: "Delete Key",
+      confirmLabel: "Drop",
       onConfirm: async () => {
         await DatabaseService.ExecuteQueryForDatabase(
           sourceId,
@@ -2523,6 +2540,7 @@ export default function App() {
                 queryError={currentTabError}
                 isExecuting={isExecuting}
                 schemaCatalog={currentSchemaCatalog}
+                initialEdit={activeTab.initialEdit}
                 isConnected={Boolean(
                   activeSource && activeSource.status === "connected",
                 )}

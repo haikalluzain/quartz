@@ -233,33 +233,31 @@ export const TableToolbar: React.FC<TableToolbarProps> = ({
           />
         </div>
 
-        {/* Console Toggle Button in top navigation/option bar */}
-        <button
-          type="button"
-          onClick={onToggleConsole}
-          className={`flex items-center gap-1 px-2 py-1 rounded border text-xs transition cursor-pointer ${
-            isConsoleOpen
-              ? "bg-elevated border-border-hover text-primary"
-              : "bg-base border-border-base hover:border-border-hover text-muted"
-          }`}
-          title={
-            isConsoleOpen
-              ? isRedis
-                ? "Collapse command console"
-                : "Collapse query console"
-              : isRedis
-                ? "Expand command console"
+        {/* Console Toggle Button in top navigation/option bar (SQL only) */}
+        {!isRedis && (
+          <button
+            type="button"
+            onClick={onToggleConsole}
+            className={`flex items-center gap-1 px-2 py-1 rounded border text-xs transition cursor-pointer ${
+              isConsoleOpen
+                ? "bg-elevated border-border-hover text-primary"
+                : "bg-base border-border-base hover:border-border-hover text-muted"
+            }`}
+            title={
+              isConsoleOpen
+                ? "Collapse query console"
                 : "Expand query console"
-          }
-        >
-          <Code2 className="w-3.5 h-3.5 text-accent" />
-          <span>{isRedis ? "CLI" : "SQL"}</span>
-          {isConsoleOpen ? (
-            <ChevronUp className="w-3 h-3" />
-          ) : (
-            <ChevronDown className="w-3 h-3" />
-          )}
-        </button>
+            }
+          >
+            <Code2 className="w-3.5 h-3.5 text-accent" />
+            <span>SQL</span>
+            {isConsoleOpen ? (
+              <ChevronUp className="w-3 h-3" />
+            ) : (
+              <ChevronDown className="w-3 h-3" />
+            )}
+          </button>
+        )}
 
         {/* Maximize Grid */}
         <button

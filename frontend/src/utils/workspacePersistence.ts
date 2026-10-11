@@ -13,6 +13,7 @@ export interface TabItem {
   tableName?: string
   schemaName?: string
   initialSubTab?: "columns" | "keys" | "indexes" | "checks" | "ddl"
+  initialEdit?: boolean
   query?: string
 }
 
