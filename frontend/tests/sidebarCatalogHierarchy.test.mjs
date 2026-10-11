@@ -1,5 +1,6 @@
 import test, { describe, it } from 'node:test';
 import assert from 'node:assert/strict';
+import { buildRedisKeyContextMenuBase as buildRedisKeyContextMenu } from '../src/components/sidebar/redisKeyContextMenu.ts';
 
 describe('Sidebar Catalog Hierarchy & Engine Dialect Rules', () => {
   const isSchemaFlattenedEngine = (engine = '') => {
@@ -379,7 +380,26 @@ describe('Sidebar Catalog Hierarchy & Engine Dialect Rules', () => {
     const spacerClass = 'w-2.5 h-2.5 shrink-0';
     assert.ok(spacerClass.includes('w-2.5 h-2.5'), 'Spacer must match chevron dimensions (10px x 10px)');
   });
+
+  it('builds Redis-specific context menu with key lifecycle actions instead of SQL table actions', () => {
+    const menuItems = buildRedisKeyContextMenu({
+      table: { name: 'session:user_1', type: 'string' },
+      dbName: '0',
+      sourceId: 'conn-1',
+    });
+    const labels = menuItems.filter((i) => !i.divider).map((i) => i.label);
+    assert.ok(labels.includes('Open Key'), 'Must contain Open Key');
+    assert.ok(labels.includes('Edit Value'), 'Must contain Edit Value');
+    assert.ok(labels.includes('Copy Key Name'), 'Must contain Copy Key Name');
+    assert.ok(labels.includes('Set TTL'), 'Must contain Set TTL');
+    assert.ok(labels.includes('Rename'), 'Must contain Rename');
+    assert.ok(labels.includes('New CLI Console'), 'Must contain New CLI Console');
+    assert.ok(labels.includes('Drop'), 'Must contain Drop');
+    assert.ok(!labels.includes('Select First 1,000 Rows'), 'Must not contain SQL table actions');
+    assert.ok(!labels.includes('Truncate Table...'), 'Must not contain Truncate Table');
+  });
 });
+
 
 
 

@@ -22,6 +22,13 @@ import {
 } from "./components/ConnectionModal"
 import { CommandPalette } from "./components/CommandPalette"
 import { ConfirmModal } from "./components/ConfirmModal"
+import { RedisTtlModal } from "./components/redis/RedisTtlModal"
+import { RedisRenameModal } from "./components/redis/RedisRenameModal"
+import {
+  buildExpireCommand,
+  buildRenameCommand,
+  buildDeleteKeyCommand,
+} from "./utils/redisCommands"
 import { EmptyWorkspaceScreen } from "./components/EmptyWorkspaceScreen"
 import { DesignSystemShowcase } from "./components/design-system/DesignSystemShowcase"
 import { QueryHistoryItem, ConnectedDataSource } from "./types/database"
@@ -238,6 +245,22 @@ export default function App() {
     sql: string
     confirmLabel?: string
     onConfirm: () => Promise<void>
+  } | null>(null)
+
+  // Redis Key Lifecycle Modals
+  const [redisTtlModalConfig, setRedisTtlModalConfig] = useState<{
+    isOpen: boolean
+    sourceId: string
+    dbName: string
+    keyName: string
+    currentTtl?: number
+  } | null>(null)
+
+  const [redisRenameModalConfig, setRedisRenameModalConfig] = useState<{
+    isOpen: boolean
+    sourceId: string
+    dbName: string
+    keyName: string
   } | null>(null)
 
   // Load Saved Connections from Local Store
@@ -1700,6 +1723,125 @@ export default function App() {
     setConfirmModalConfig,
   })
 
+  // Redis Key Context Menu Handlers & Modals
+  const handleRequestEditKey = (
+    sourceId: string,
+    dbName: string,
+    keyName: string,
+  ) => {
+    handleQueryTable(sourceId, dbName, dbName, keyName, "redis")
+  }
+
+  const handleRequestSetTtl = (
+    sourceId: string,
+    dbName: string,
+    keyName: string,
+  ) => {
+    setRedisTtlModalConfig({
+      isOpen: true,
+      sourceId,
+      dbName,
+      keyName,
+    })
+  }
+
+  const handleApplyRedisTtl = async (seconds: number) => {
+    if (!redisTtlModalConfig) return
+    const { sourceId, dbName, keyName } = redisTtlModalConfig
+    const cmd = buildExpireCommand(keyName, seconds)
+    await DatabaseService.ExecuteQueryForDatabase(
+      sourceId,
+      dbName,
+      dbName,
+      cmd,
+      10,
+    )
+    await loadSchemasForDatabase(sourceId, dbName)
+  }
+
+  const handleRequestRenameKey = (
+    sourceId: string,
+    dbName: string,
+    keyName: string,
+  ) => {
+    setRedisRenameModalConfig({
+      isOpen: true,
+      sourceId,
+      dbName,
+      keyName,
+    })
+  }
+
+  const handleApplyRedisRename = async (newKeyName: string) => {
+    if (!redisRenameModalConfig) return
+    const { sourceId, dbName, keyName } = redisRenameModalConfig
+    const cmd = buildRenameCommand(keyName, newKeyName)
+    await DatabaseService.ExecuteQueryForDatabase(
+      sourceId,
+      dbName,
+      dbName,
+      cmd,
+      10,
+    )
+    // Synchronize open tabs with new key name
+    setTabs((prev) =>
+      prev.map((t) => {
+        if (
+          t.sourceId === sourceId &&
+          t.database === dbName &&
+          t.tableName === keyName
+        ) {
+          const newSql = `GET "${newKeyName}"`
+          return {
+            ...t,
+            id: `tab-data-${sourceId}-${dbName}-${t.schemaName || dbName}-${newKeyName}`,
+            title: newKeyName,
+            tableName: newKeyName,
+            query: newSql,
+          }
+        }
+        return t
+      }),
+    )
+    await loadSchemasForDatabase(sourceId, dbName)
+  }
+
+  const handleRequestDeleteKey = (
+    sourceId: string,
+    dbName: string,
+    keyName: string,
+  ) => {
+    const cmd = buildDeleteKeyCommand(keyName)
+    setConfirmModalConfig({
+      isOpen: true,
+      title: "Delete Redis Key",
+      message: `Are you sure you want to permanently delete key "${keyName}" from database ${dbName}? This action cannot be undone.`,
+      sql: cmd,
+      confirmLabel: "Delete Key",
+      onConfirm: async () => {
+        await DatabaseService.ExecuteQueryForDatabase(
+          sourceId,
+          dbName,
+          dbName,
+          cmd,
+          10,
+        )
+        // Close tabs matching deleted key
+        setTabs((prev) =>
+          prev.filter(
+            (t) =>
+              !(
+                t.sourceId === sourceId &&
+                t.database === dbName &&
+                t.tableName === keyName
+              ),
+          ),
+        )
+        await loadSchemasForDatabase(sourceId, dbName)
+      },
+    })
+  }
+
   // Add New Query Tab
   const handleAddNewSqlTab = (
     sourceId?: string,
@@ -2262,6 +2404,10 @@ export default function App() {
           onRequestTruncateTable={handleRequestTruncateTable}
           onRequestDropSchema={handleRequestDropSchema}
           onRequestDropDatabase={handleRequestDropDatabase}
+          onRequestEditKey={handleRequestEditKey}
+          onRequestSetTtl={handleRequestSetTtl}
+          onRequestRenameKey={handleRequestRenameKey}
+          onRequestDeleteKey={handleRequestDeleteKey}
         />
 
         {/* Center Workspace (Tabs + Active View) */}
@@ -2550,7 +2696,29 @@ export default function App() {
         />
       )}
 
-      {/* 7. Design System Gallery & Tokens Visual Reference (Cmd+Shift+D or /#design-system) */}
+      {/* 7. Redis Key Lifecycle Modals */}
+      {redisTtlModalConfig && (
+        <RedisTtlModal
+          isOpen={redisTtlModalConfig.isOpen}
+          onClose={() => setRedisTtlModalConfig(null)}
+          keyName={redisTtlModalConfig.keyName}
+          dbName={redisTtlModalConfig.dbName}
+          currentTtl={redisTtlModalConfig.currentTtl}
+          onApply={handleApplyRedisTtl}
+        />
+      )}
+
+      {redisRenameModalConfig && (
+        <RedisRenameModal
+          isOpen={redisRenameModalConfig.isOpen}
+          onClose={() => setRedisRenameModalConfig(null)}
+          currentKeyName={redisRenameModalConfig.keyName}
+          dbName={redisRenameModalConfig.dbName}
+          onRename={handleApplyRedisRename}
+        />
+      )}
+
+      {/* 8. Design System Gallery & Tokens Visual Reference (Cmd+Shift+D or /#design-system) */}
       <DesignSystemShowcase
         isOpen={isDesignSystemOpen}
         onClose={() => setIsDesignSystemOpen(false)}

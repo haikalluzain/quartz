@@ -11,6 +11,8 @@ import {
   Play,
   Eye,
   FileCode,
+  Pencil,
+  Clock,
 } from "lucide-react"
 import {
   DatabaseInfo,
@@ -316,9 +318,155 @@ export interface TableMenuOptions {
     schema: string,
     tableName: string,
   ) => void
+  onRequestEditKey?: (sourceId: string, dbName: string, keyName: string) => void
+  onRequestSetTtl?: (sourceId: string, dbName: string, keyName: string) => void
+  onRequestRenameKey?: (sourceId: string, dbName: string, keyName: string) => void
+  onRequestDeleteKey?: (sourceId: string, dbName: string, keyName: string) => void
 }
 
-export function buildTableContextMenu(options: TableMenuOptions): ContextMenuItem[] {
+export interface RedisKeyMenuOptions {
+  sourceId: string
+  dbName: string
+  schemaName?: string
+  table: TableInfo
+  source?: ConnectedDataSource
+  tableDetailsCache?: Record<string, TableDetails>
+  onQueryTable?: (
+    sourceId: string,
+    dbName: string,
+    schema: string,
+    table: string,
+    engine?: string,
+  ) => void
+  onSelectTable?: (
+    sourceId: string,
+    dbName: string,
+    schema: string,
+    table: string,
+  ) => void
+  onNewConsoleTab?: (
+    sourceId?: string,
+    dbName?: string,
+    schemaName?: string,
+    defaultSql?: string,
+  ) => void
+  onRequestEditKey?: (sourceId: string, dbName: string, keyName: string) => void
+  onRequestSetTtl?: (sourceId: string, dbName: string, keyName: string) => void
+  onRequestRenameKey?: (sourceId: string, dbName: string, keyName: string) => void
+  onRequestDeleteKey?: (sourceId: string, dbName: string, keyName: string) => void
+}
+
+export function buildRedisKeyContextMenu(
+  options: RedisKeyMenuOptions,
+): ContextMenuItem[] {
+  const {
+    sourceId,
+    dbName,
+    schemaName = "0",
+    table,
+    source,
+    tableDetailsCache = {},
+    onQueryTable,
+    onNewConsoleTab,
+    onRequestEditKey,
+    onRequestSetTtl,
+    onRequestRenameKey,
+    onRequestDeleteKey,
+  } = options
+
+  return [
+    {
+      label: "Open Key",
+      icon: <Eye className="w-3.5 h-3.5 text-accent" />,
+      shortcut: "Enter",
+      onClick: () => {
+        if (onQueryTable) {
+          onQueryTable(
+            sourceId,
+            dbName,
+            schemaName,
+            table.name,
+            source?.config?.engine || "redis",
+          )
+        }
+      },
+    },
+    {
+      label: "Edit Value",
+      icon: <Pencil className="w-3.5 h-3.5 text-[#4FA39C]" />,
+      shortcut: "E",
+      onClick: () => {
+        if (onRequestEditKey) {
+          onRequestEditKey(sourceId, dbName, table.name)
+        } else if (onQueryTable) {
+          onQueryTable(
+            sourceId,
+            dbName,
+            schemaName,
+            table.name,
+            source?.config?.engine || "redis",
+          )
+        }
+      },
+    },
+    {
+      label: "Copy Key Name",
+      icon: <Copy className="w-3.5 h-3.5" />,
+      shortcut: "⌘C",
+      onClick: () => {
+        void copyToClipboard(table.name)
+      },
+    },
+    {
+      label: "Copy Value",
+      icon: <FileCode className="w-3.5 h-3.5" />,
+      onClick: () => {
+        const cached =
+          tableDetailsCache[`${dbName}.${table.name}`] ||
+          tableDetailsCache[`${schemaName}.${table.name}`]
+        const val = cached?.ddl || table.name
+        void copyToClipboard(val)
+      },
+    },
+    { divider: true },
+    {
+      label: "Set TTL",
+      icon: <Clock className="w-3.5 h-3.5" />,
+      onClick: () => {
+        if (onRequestSetTtl) onRequestSetTtl(sourceId, dbName, table.name)
+      },
+    },
+    {
+      label: "Rename",
+      icon: <Pencil className="w-3.5 h-3.5" />,
+      onClick: () => {
+        if (onRequestRenameKey) onRequestRenameKey(sourceId, dbName, table.name)
+      },
+    },
+    {
+      label: "New CLI Console",
+      icon: <Terminal className="w-3.5 h-3.5 text-accent" />,
+      shortcut: "⌘L",
+      onClick: () => {
+        if (onNewConsoleTab) onNewConsoleTab(sourceId, dbName, schemaName, "")
+      },
+    },
+    { divider: true },
+    {
+      label: "Drop",
+      icon: <Trash2 className="w-3.5 h-3.5" />,
+      shortcut: "⌫",
+      danger: true,
+      onClick: () => {
+        if (onRequestDeleteKey) onRequestDeleteKey(sourceId, dbName, table.name)
+      },
+    },
+  ]
+}
+
+export function buildTableContextMenu(
+  options: TableMenuOptions,
+): ContextMenuItem[] {
   const {
     sourceId,
     dbName,
@@ -332,6 +480,13 @@ export function buildTableContextMenu(options: TableMenuOptions): ContextMenuIte
     onRequestTruncateTable,
     onRequestDropTable,
   } = options
+
+  const isRedis = (source?.config?.engine || "")
+    .toLowerCase()
+    .includes("redis")
+  if (isRedis) {
+    return buildRedisKeyContextMenu(options)
+  }
 
   const isMySQL = (source?.config?.engine || "")
     .toLowerCase()

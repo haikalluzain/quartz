@@ -137,6 +137,10 @@ interface SidebarProps {
     schema: string,
   ) => void
   onRequestDropDatabase?: (sourceId: string, dbName: string) => void
+  onRequestEditKey?: (sourceId: string, dbName: string, keyName: string) => void
+  onRequestSetTtl?: (sourceId: string, dbName: string, keyName: string) => void
+  onRequestRenameKey?: (sourceId: string, dbName: string, keyName: string) => void
+  onRequestDeleteKey?: (sourceId: string, dbName: string, keyName: string) => void
 }
 
 export const Sidebar: React.FC<SidebarProps> = ({
@@ -183,6 +187,10 @@ export const Sidebar: React.FC<SidebarProps> = ({
   onRequestTruncateTable,
   onRequestDropSchema,
   onRequestDropDatabase,
+  onRequestEditKey,
+  onRequestSetTtl,
+  onRequestRenameKey,
+  onRequestDeleteKey,
 }) => {
   // Draggable Sidebar Width with localStorage persistence
   const { size: sidebarWidth, handleMouseDown: handleMouseDownSplitter } = useResizableSplitter({
@@ -494,6 +502,10 @@ export const Sidebar: React.FC<SidebarProps> = ({
       onNewConsoleTab,
       onRequestTruncateTable,
       onRequestDropTable,
+      onRequestEditKey,
+      onRequestSetTtl,
+      onRequestRenameKey,
+      onRequestDeleteKey,
     })
     setContextMenu({ x: e.clientX, y: e.clientY, items })
   }
