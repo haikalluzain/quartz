@@ -150,13 +150,14 @@ export function buildDatabaseContextMenu(options: DatabaseMenuOptions): ContextM
     onRequestDropDatabase,
   } = options
 
-  const isMySQL =
-    (source?.config?.engine || "").toLowerCase().includes("mysql") ||
-    (source?.config?.engine || "").toLowerCase().includes("mariadb")
+  const rawEngine = (source?.config?.engine || "").toLowerCase()
+  const isRedis = rawEngine.includes("redis")
+  const isMySQL = rawEngine.includes("mysql") || rawEngine.includes("mariadb")
+  const isSQLite = rawEngine.includes("sqlite")
 
   return [
     {
-      label: "New Query Console",
+      label: isRedis ? "New CLI Console" : "New Query Console",
       icon: <Terminal className="w-3.5 h-3.5 text-accent" />,
       shortcut: "⌘L",
       onClick: () => {
@@ -183,7 +184,11 @@ export function buildDatabaseContextMenu(options: DatabaseMenuOptions): ContextM
         ]
       : []),
     {
-      label: isMySQL ? "Refresh Database" : "Refresh Schemas",
+      label: isRedis
+        ? "Refresh Keys"
+        : isMySQL
+          ? "Refresh Database"
+          : "Refresh Schemas",
       icon: <RefreshCw className="w-3.5 h-3.5" />,
       shortcut: "⌘R",
       onClick: () => {
@@ -202,7 +207,7 @@ export function buildDatabaseContextMenu(options: DatabaseMenuOptions): ContextM
     },
     { divider: true },
     {
-      label: "Drop Database...",
+      label: isSQLite ? "Drop All Tables..." : "Drop Database...",
       icon: <Trash2 className="w-3.5 h-3.5" />,
       danger: true,
       onClick: () => {

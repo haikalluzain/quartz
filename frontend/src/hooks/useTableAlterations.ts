@@ -14,6 +14,19 @@ export interface ConfirmModalConfig {
   onConfirm: () => Promise<void>
 }
 
+export interface ConfirmDropModalConfig {
+  isOpen: boolean
+  sourceId: string
+  engine: string
+  level: "table" | "schema" | "database"
+  name: string
+  dbName?: string
+  schemaName?: string
+  keys?: string[]
+  isLoadingKeys?: boolean
+  onConfirm: (sqlOrScript: string) => Promise<void>
+}
+
 export interface UseTableAlterationsOptions {
   tabs: TabItem[]
   activeTabId: string
@@ -35,6 +48,7 @@ export interface UseTableAlterationsOptions {
     engine?: string,
   ) => void
   setConfirmModalConfig: React.Dispatch<React.SetStateAction<ConfirmModalConfig | null>>
+  setConfirmDropModalConfig?: React.Dispatch<React.SetStateAction<ConfirmDropModalConfig | null>>
 }
 
 export function useTableAlterations(options: UseTableAlterationsOptions) {
@@ -53,6 +67,7 @@ export function useTableAlterations(options: UseTableAlterationsOptions) {
     setConnectedSources,
     handleQueryTable,
     setConfirmModalConfig,
+    setConfirmDropModalConfig,
   } = options
 
   // Execute DDL Alteration from TableStructureInspector
@@ -194,6 +209,39 @@ export function useTableAlterations(options: UseTableAlterationsOptions) {
       (source?.config?.port === 3306 ? "mysql" : "") ||
       ""
     ).toLowerCase()
+    if (setConfirmDropModalConfig) {
+      setConfirmDropModalConfig({
+        isOpen: true,
+        sourceId,
+        engine: rawEngine,
+        level: "table",
+        name: table,
+        dbName,
+        schemaName: schema,
+        onConfirm: async (sqlOrScript: string) => {
+          await DatabaseService.ExecuteQueryForDatabase(
+            sourceId,
+            dbName,
+            schema,
+            sqlOrScript,
+            100,
+          )
+          loadTablesForSchema(sourceId, dbName, schema)
+          setTabs((prev) =>
+            prev.filter(
+              (t) =>
+                !(
+                  t.tableName === table &&
+                  t.schemaName === schema &&
+                  t.database === dbName
+                ),
+            ),
+          )
+        },
+      })
+      return
+    }
+
     const isMySQL = rawEngine.includes("mysql")
     const sql = isMySQL
       ? `DROP TABLE \`${schema}\`.\`${table}\`;`
@@ -274,6 +322,46 @@ export function useTableAlterations(options: UseTableAlterationsOptions) {
     dbName: string,
     schema: string,
   ) => {
+    const source = connectedSources[sourceId]
+    const rawEngine = (
+      source?.config?.engine ||
+      savedConnections.find((c) => c.id === sourceId)?.engine ||
+      ""
+    ).toLowerCase()
+
+    if (setConfirmDropModalConfig) {
+      setConfirmDropModalConfig({
+        isOpen: true,
+        sourceId,
+        engine: rawEngine,
+        level: "schema",
+        name: schema,
+        dbName,
+        schemaName: schema,
+        onConfirm: async (sqlOrScript: string) => {
+          await DatabaseService.ExecuteQueryForDatabase(
+            sourceId,
+            dbName,
+            schema,
+            sqlOrScript,
+            100,
+          )
+          loadSchemasForDatabase(sourceId, dbName)
+          setTabs((prev) =>
+            prev.filter(
+              (t) =>
+                !(
+                  t.sourceId === sourceId &&
+                  t.database === dbName &&
+                  t.schemaName === schema
+                ),
+            ),
+          )
+        },
+      })
+      return
+    }
+
     const sql = `DROP SCHEMA "${schema}" CASCADE;`
     setConfirmModalConfig({
       isOpen: true,
@@ -294,6 +382,83 @@ export function useTableAlterations(options: UseTableAlterationsOptions) {
   }
 
   const handleRequestDropDatabase = (sourceId: string, dbName: string) => {
+    const source = connectedSources[sourceId]
+    const rawEngine = (
+      source?.config?.engine ||
+      savedConnections.find((c) => c.id === sourceId)?.engine ||
+      ""
+    ).toLowerCase()
+    const isRedis = rawEngine.includes("redis")
+    const isPostgres = !isRedis && !rawEngine.includes("mysql") && !rawEngine.includes("mariadb") && !rawEngine.includes("sqlite")
+    const isSQLite = rawEngine.includes("sqlite")
+
+    if (setConfirmDropModalConfig) {
+      let keys: string[] = []
+      if (isRedis) {
+        const dbTables = source?.tablesByDbAndSchema?.[dbName] || {}
+        const flattenedSchema = source?.schemasByDb?.[dbName]?.[0]?.name || dbName
+        const cachedTbls = dbTables[flattenedSchema] ?? dbTables[dbName] ?? dbTables[""] ?? Object.values(dbTables)[0]
+        if (cachedTbls) {
+          keys = cachedTbls.map((t) => t.name)
+        }
+      } else if (isSQLite) {
+        const dbTables = source?.tablesByDbAndSchema?.[dbName] || {}
+        const tbls = Object.values(dbTables).flat()
+        keys = tbls.map((t) => t.name)
+      }
+
+      setConfirmDropModalConfig({
+        isOpen: true,
+        sourceId,
+        engine: rawEngine,
+        level: "database",
+        name: dbName,
+        dbName,
+        keys,
+        onConfirm: async (sqlOrScript: string) => {
+          const execDb = isPostgres ? "postgres" : dbName
+          await DatabaseService.ExecuteQueryForDatabase(
+            sourceId,
+            execDb,
+            "",
+            sqlOrScript,
+            1000,
+          )
+          if (!isRedis && !isSQLite) {
+            const dbList = await DatabaseService.ListDatabases(sourceId).catch(
+              () => [],
+            )
+            setConnectedSources((prev) => {
+              const src = prev[sourceId]
+              if (!src) return prev
+              return { ...prev, [sourceId]: { ...src, databases: dbList || [] } }
+            })
+          }
+          await loadSchemasForDatabase(sourceId, dbName)
+          // Close tabs matching deleted database
+          setTabs((prev) =>
+            prev.filter(
+              (t) => !(t.sourceId === sourceId && t.database === dbName),
+            ),
+          )
+        },
+      })
+
+      // If Redis and keys not cached yet, fetch asynchronously
+      if (isRedis && keys.length === 0) {
+        DatabaseService.ListTablesForDatabase(sourceId, dbName, dbName)
+          .then((tbls) => {
+            if (tbls && tbls.length > 0) {
+              setConfirmDropModalConfig((prev) =>
+                prev ? { ...prev, keys: tbls.map((t) => t.name) } : null,
+              )
+            }
+          })
+          .catch(() => {})
+      }
+      return
+    }
+
     const sql = `DROP DATABASE "${dbName}";`
     setConfirmModalConfig({
       isOpen: true,

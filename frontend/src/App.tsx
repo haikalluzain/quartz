@@ -22,12 +22,13 @@ import {
 } from "./components/ConnectionModal"
 import { CommandPalette } from "./components/CommandPalette"
 import { ConfirmModal } from "./components/ConfirmModal"
+import { ConfirmDropModal } from "./components/ConfirmDropModal"
+import { ConfirmDropModalConfig } from "./hooks/useTableAlterations"
 import { RedisTtlModal } from "./components/redis/RedisTtlModal"
 import { RedisRenameModal } from "./components/redis/RedisRenameModal"
 import {
   buildExpireCommand,
   buildRenameCommand,
-  buildDeleteKeyCommand,
 } from "./utils/redisCommands"
 import { EmptyWorkspaceScreen } from "./components/EmptyWorkspaceScreen"
 import { DesignSystemShowcase } from "./components/design-system/DesignSystemShowcase"
@@ -246,6 +247,10 @@ export default function App() {
     confirmLabel?: string
     onConfirm: () => Promise<void>
   } | null>(null)
+
+  // DataGrip-styled Confirm Drop Modal
+  const [confirmDropModalConfig, setConfirmDropModalConfig] =
+    useState<ConfirmDropModalConfig | null>(null)
 
   // Redis Key Lifecycle Modals
   const [redisTtlModalConfig, setRedisTtlModalConfig] = useState<{
@@ -1729,6 +1734,7 @@ export default function App() {
     setConnectedSources,
     handleQueryTable,
     setConfirmModalConfig,
+    setConfirmDropModalConfig,
   })
 
   // Redis Key Context Menu Handlers & Modals
@@ -1828,14 +1834,14 @@ export default function App() {
     dbName: string,
     keyName: string,
   ) => {
-    const cmd = buildDeleteKeyCommand(keyName)
-    setConfirmModalConfig({
+    setConfirmDropModalConfig({
       isOpen: true,
-      title: "Drop Redis Key",
-      message: `Are you sure you want to permanently drop key "${keyName}" from database ${dbName}? This action cannot be undone.`,
-      sql: cmd,
-      confirmLabel: "Drop",
-      onConfirm: async () => {
+      sourceId,
+      engine: "redis",
+      level: "table",
+      name: keyName,
+      dbName,
+      onConfirm: async (cmd: string) => {
         await DatabaseService.ExecuteQueryForDatabase(
           sourceId,
           dbName,
@@ -2711,6 +2717,30 @@ export default function App() {
           confirmLabel={confirmModalConfig.confirmLabel || "Execute"}
           danger={true}
           onConfirm={confirmModalConfig.onConfirm}
+        />
+      )}
+
+      {/* 6b. DataGrip-styled Confirm Drop Modal */}
+      {confirmDropModalConfig && (
+        <ConfirmDropModal
+          isOpen={confirmDropModalConfig.isOpen}
+          onClose={() => setConfirmDropModalConfig(null)}
+          engine={confirmDropModalConfig.engine}
+          level={confirmDropModalConfig.level}
+          name={confirmDropModalConfig.name}
+          dbName={confirmDropModalConfig.dbName}
+          schemaName={confirmDropModalConfig.schemaName}
+          keys={confirmDropModalConfig.keys}
+          isLoadingKeys={confirmDropModalConfig.isLoadingKeys}
+          onConfirm={confirmDropModalConfig.onConfirm}
+          onOpenInConsole={(script) => {
+            handleAddNewSqlTab(
+              confirmDropModalConfig.sourceId,
+              confirmDropModalConfig.dbName,
+              confirmDropModalConfig.schemaName || confirmDropModalConfig.dbName,
+              script,
+            )
+          }}
         />
       )}
 

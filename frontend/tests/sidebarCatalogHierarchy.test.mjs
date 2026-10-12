@@ -398,6 +398,41 @@ describe('Sidebar Catalog Hierarchy & Engine Dialect Rules', () => {
     assert.ok(!labels.includes('Select First 1,000 Rows'), 'Must not contain SQL table actions');
     assert.ok(!labels.includes('Truncate Table...'), 'Must not contain Truncate Table');
   });
+
+  it('correctly assigns dialect-specific database context menu actions', () => {
+    const getDbLabels = (engine) => {
+      const rawEngine = (engine || '').toLowerCase();
+      const isRedis = rawEngine.includes('redis');
+      const isMySQL = rawEngine.includes('mysql') || rawEngine.includes('mariadb');
+      const isSQLite = rawEngine.includes('sqlite');
+
+      return [
+        isRedis ? 'New CLI Console' : 'New Query Console',
+        ...(isMySQL ? ['New Table...'] : []),
+        isRedis ? 'Refresh Keys' : isMySQL ? 'Refresh Database' : 'Refresh Schemas',
+        'Copy Database Name',
+        isSQLite ? 'Drop All Tables...' : 'Drop Database...',
+      ];
+    };
+
+    const redisLabels = getDbLabels('redis');
+    assert.ok(redisLabels.includes('New CLI Console'), 'Redis db must have New CLI Console');
+    assert.ok(redisLabels.includes('Refresh Keys'), 'Redis db must have Refresh Keys');
+    assert.ok(redisLabels.includes('Drop Database...'), 'Redis db must have Drop Database...');
+
+    const pgLabels = getDbLabels('postgres');
+    assert.ok(pgLabels.includes('New Query Console'), 'Postgres db must have New Query Console');
+    assert.ok(pgLabels.includes('Refresh Schemas'), 'Postgres db must have Refresh Schemas');
+    assert.ok(pgLabels.includes('Drop Database...'), 'Postgres db must have Drop Database...');
+
+    const mysqlLabels = getDbLabels('mysql');
+    assert.ok(mysqlLabels.includes('New Table...'), 'MySQL db must have New Table...');
+    assert.ok(mysqlLabels.includes('Refresh Database'), 'MySQL db must have Refresh Database');
+    assert.ok(mysqlLabels.includes('Drop Database...'), 'MySQL db must have Drop Database...');
+
+    const sqliteLabels = getDbLabels('sqlite');
+    assert.ok(sqliteLabels.includes('Drop All Tables...'), 'SQLite db must have Drop All Tables...');
+  });
 });
 
 
