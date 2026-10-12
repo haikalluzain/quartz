@@ -70,4 +70,33 @@ func TestParseRedisCommandLineWithEscapedQuotes(t *testing.T) {
 	}
 }
 
+func TestParseMultiLineRedisScript(t *testing.T) {
+	script := "DEL key1\nDEL \"key 2\"\n# comment line\n-- sql comment\n\nDEL key3"
+	lines := strings.Split(script, "\n")
+	var batches [][]string
+	for _, l := range lines {
+		l = strings.TrimSpace(l)
+		if l == "" || strings.HasPrefix(l, "#") || strings.HasPrefix(l, "--") {
+			continue
+		}
+		cmdArgs := parseRedisCommandLine(l)
+		if len(cmdArgs) > 0 {
+			batches = append(batches, cmdArgs)
+		}
+	}
+
+	if len(batches) != 3 {
+		t.Fatalf("expected 3 command batches, got %d", len(batches))
+	}
+	if batches[0][0] != "DEL" || batches[0][1] != "key1" {
+		t.Errorf("unexpected batch 0: %v", batches[0])
+	}
+	if batches[1][0] != "DEL" || batches[1][1] != "key 2" {
+		t.Errorf("unexpected batch 1: %v", batches[1])
+	}
+	if batches[2][0] != "DEL" || batches[2][1] != "key3" {
+		t.Errorf("unexpected batch 2: %v", batches[2])
+	}
+}
+
 

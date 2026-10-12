@@ -3,6 +3,7 @@ package redis
 import (
 	"context"
 	"crypto/tls"
+	"errors"
 	"fmt"
 	"strconv"
 	"strings"
@@ -346,6 +347,61 @@ func (e *RedisEngine) ExecuteQuery(ctx context.Context, query string, opts domai
 			DurationMs:     0,
 			ExecutionError: "Redis is an in-memory key-value store. Standard SQL is not supported. Please run Redis commands (e.g. GET, SET, HGETALL, SCAN, KEYS, INFO, DBSIZE).",
 		}, fmt.Errorf("redis requires Redis commands, not SQL")
+	}
+
+	// Split multi-line commands if the query contains newlines
+	if strings.Contains(trimmed, "\n") {
+		rawLines := strings.Split(trimmed, "\n")
+		var commandBatches [][]string
+		for _, l := range rawLines {
+			l = strings.TrimSpace(l)
+			if l == "" || strings.HasPrefix(l, "#") || strings.HasPrefix(l, "--") {
+				continue
+			}
+			cmdArgs := parseRedisCommandLine(l)
+			if len(cmdArgs) > 0 {
+				commandBatches = append(commandBatches, cmdArgs)
+			}
+		}
+
+		if len(commandBatches) > 1 {
+			start := time.Now()
+			pipe := client.Pipeline()
+			var cmds []*goredis.Cmd
+			for _, args := range commandBatches {
+				cmdAny := make([]any, len(args))
+				for i, a := range args {
+					cmdAny[i] = a
+				}
+				cmds = append(cmds, pipe.Do(ctx, cmdAny...))
+			}
+			_, err := pipe.Exec(ctx)
+			duration := float64(time.Since(start).Microseconds()) / 1000.0
+
+			var totalAffected int64
+			for _, c := range cmds {
+				if num, numErr := c.Int64(); numErr == nil {
+					totalAffected += num
+				} else if val, valErr := c.Result(); valErr == nil && val != nil {
+					totalAffected++
+				}
+			}
+
+			if err != nil && !errors.Is(err, goredis.Nil) {
+				return &domain.QueryResult{
+					DurationMs:     duration,
+					ExecutionError: err.Error(),
+					RowsAffected:   totalAffected,
+				}, err
+			}
+
+			return &domain.QueryResult{
+				Columns:      []domain.ColumnDef{{Name: "Result", DataType: "string"}},
+				Rows:         [][]any{{fmt.Sprintf("Executed %d commands successfully", len(commandBatches))}},
+				RowsAffected: totalAffected,
+				DurationMs:   duration,
+			}, nil
+		}
 	}
 
 	args := parseRedisCommandLine(trimmed)
