@@ -575,6 +575,14 @@ func (e *RedisEngine) ExecuteQuery(ctx context.Context, query string, opts domai
 	duration := float64(time.Since(start).Microseconds()) / 1000.0
 
 	if err != nil {
+		if errors.Is(err, goredis.Nil) {
+			return &domain.QueryResult{
+				Columns:      []domain.ColumnDef{{Name: "Result", DataType: "string"}},
+				Rows:         [][]any{{"(nil)"}},
+				RowsAffected: 0,
+				DurationMs:   duration,
+			}, nil
+		}
 		return &domain.QueryResult{
 			DurationMs:     duration,
 			ExecutionError: err.Error(),

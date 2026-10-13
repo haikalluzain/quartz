@@ -1,8 +1,11 @@
 package redis
 
 import (
+	"errors"
 	"strings"
 	"testing"
+
+	goredis "github.com/redis/go-redis/v9"
 )
 
 func TestParseRedisDB(t *testing.T) {
@@ -98,5 +101,16 @@ func TestParseMultiLineRedisScript(t *testing.T) {
 		t.Errorf("unexpected batch 2: %v", batches[2])
 	}
 }
+
+func TestRedisNilHandling(t *testing.T) {
+	err := goredis.Nil
+	if !errors.Is(err, goredis.Nil) {
+		t.Fatalf("expected errors.Is to match goredis.Nil")
+	}
+	if err.Error() != "redis: nil" {
+		t.Fatalf("expected error string 'redis: nil', got %q", err.Error())
+	}
+}
+
 
 
