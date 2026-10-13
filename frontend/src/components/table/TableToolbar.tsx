@@ -13,6 +13,10 @@ import {
   Code2,
   ChevronUp,
   ChevronDown,
+  Loader2,
+  Check,
+  Pencil,
+  X,
 } from "lucide-react"
 
 export interface TableToolbarProps {
@@ -28,6 +32,15 @@ export interface TableToolbarProps {
   isConsoleOpen: boolean
   isGridMaximized: boolean
   isRedis?: boolean
+  isEditingRedis?: boolean
+  isRedisDirty?: boolean
+  isSavingRedis?: boolean
+  redisSaveSuccess?: boolean
+  isRedisReadOnly?: boolean
+  onStartEditRedis?: () => void
+  onCancelEditRedis?: () => void
+  onRevertRedis?: () => void
+  onSaveRedis?: () => void
   onRun: () => void
   onRefreshClick: () => void
   onStop?: () => void
@@ -54,6 +67,15 @@ export const TableToolbar: React.FC<TableToolbarProps> = ({
   isConsoleOpen,
   isGridMaximized,
   isRedis = false,
+  isEditingRedis = false,
+  isRedisDirty = false,
+  isSavingRedis = false,
+  redisSaveSuccess = false,
+  isRedisReadOnly = false,
+  onStartEditRedis,
+  onCancelEditRedis,
+  onRevertRedis,
+  onSaveRedis,
   onRun,
   onRefreshClick,
   onStop,
@@ -70,21 +92,23 @@ export const TableToolbar: React.FC<TableToolbarProps> = ({
     <div className="h-10 border-b border-border-base bg-surface flex items-center justify-between px-3 shrink-0 gap-2">
       {/* Left Toolbar Actions */}
       <div className="flex items-center gap-1 shrink-0">
-        {/* Run Button */}
-        <button
-          type="button"
-          onClick={onRun}
-          disabled={isQueryRunning}
-          title="Run Query (⌘↵)"
-          className={`w-16 h-6 flex items-center justify-center gap-1.5 rounded bg-accent text-[#141413] font-medium text-xs transition-colors duration-150 cursor-pointer active:scale-95 shrink-0 ${
-            isQueryRunning
-              ? "bg-[#3d857f] shadow-inner ring-1 ring-[#4FA39C]/40 cursor-wait"
-              : "hover:bg-[#45928C]"
-          }`}
-        >
-          <Play className="w-3.5 h-3.5 fill-current" />
-          <span>Run</span>
-        </button>
+        {/* Run Button (omitted for Redis key viewer) */}
+        {!isRedis && (
+          <button
+            type="button"
+            onClick={onRun}
+            disabled={isQueryRunning}
+            title="Run Query (⌘↵)"
+            className={`w-16 h-6 flex items-center justify-center gap-1.5 rounded bg-accent text-[#141413] font-medium text-xs transition-colors duration-150 cursor-pointer active:scale-95 shrink-0 ${
+              isQueryRunning
+                ? "bg-[#3d857f] shadow-inner ring-1 ring-[#4FA39C]/40 cursor-wait"
+                : "hover:bg-[#45928C]"
+            }`}
+          >
+            <Play className="w-3.5 h-3.5 fill-current" />
+            <span>Run</span>
+          </button>
+        )}
 
         {/* Refresh icon - borderless */}
         <button
@@ -95,7 +119,7 @@ export const TableToolbar: React.FC<TableToolbarProps> = ({
               ? "text-accent hover:bg-elevated cursor-default"
               : "text-muted hover:text-accent hover:bg-elevated cursor-pointer"
           }`}
-          title="Refresh Table Data"
+          title={isRedis ? "Refresh Key Data" : "Refresh Table Data"}
         >
           <span
             style={{
@@ -199,12 +223,80 @@ export const TableToolbar: React.FC<TableToolbarProps> = ({
           </>
         )}
 
+        {/* Redis Key Actions: Undo, Commit, Edit/Cancel */}
+        {isRedis && (
+          <>
+            {/* Undo / Revert Button */}
+            <button
+              type="button"
+              onClick={onRevertRedis}
+              disabled={!isEditingRedis || !isRedisDirty || isSavingRedis}
+              className="w-6 h-6 text-muted hover:text-primary hover:bg-elevated rounded transition-colors cursor-pointer disabled:opacity-30 disabled:cursor-not-allowed flex items-center justify-center shrink-0"
+              title="Revert unsaved changes"
+            >
+              <Undo2 className="w-3.5 h-3.5" />
+            </button>
+
+            {/* Commit / Save Button */}
+            <button
+              type="button"
+              onClick={onSaveRedis}
+              disabled={!isEditingRedis || !isRedisDirty || isSavingRedis}
+              className={`w-6 h-6 rounded transition-colors cursor-pointer flex items-center justify-center shrink-0 disabled:opacity-30 disabled:cursor-not-allowed ${
+                isRedisDirty
+                  ? "text-status-success hover:bg-elevated"
+                  : "text-muted hover:text-primary hover:bg-elevated"
+              }`}
+              title="Commit changes to Redis (⌘S)"
+            >
+              {isSavingRedis ? (
+                <Loader2 className="w-3.5 h-3.5 animate-spin" />
+              ) : redisSaveSuccess ? (
+                <Check className="w-3.5 h-3.5 text-status-success" />
+              ) : (
+                <ArrowUpFromLine className="w-3.5 h-3.5" />
+              )}
+            </button>
+
+            {/* Edit / Cancel Button */}
+            {isRedisReadOnly ? (
+              <span
+                className="px-1 text-muted text-[11px] font-mono shrink-0"
+                title="Complex collections (Hash, List, Set, ZSet) are read-only in this viewer"
+              >
+                Read-only collection
+              </span>
+            ) : !isEditingRedis ? (
+              <button
+                type="button"
+                onClick={onStartEditRedis}
+                className="w-6 h-6 text-muted hover:text-accent hover:bg-elevated rounded transition-colors cursor-pointer flex items-center justify-center shrink-0"
+                title="Edit key value (E)"
+              >
+                <Pencil className="w-3.5 h-3.5" />
+              </button>
+            ) : (
+              <button
+                type="button"
+                onClick={onCancelEditRedis}
+                disabled={isSavingRedis}
+                className="w-6 h-6 flex items-center justify-center rounded bg-status-danger/15 hover:bg-status-danger/25 text-status-danger transition-colors cursor-pointer shrink-0 disabled:opacity-50 disabled:cursor-not-allowed"
+                title="Exit edit mode (Esc)"
+              >
+                <X className="w-3.5 h-3.5" />
+              </button>
+            )}
+
+            <div className="h-4 w-px bg-[#282723] mx-1"></div>
+          </>
+        )}
+
         {/* CSV Export */}
         <button
           type="button"
           onClick={onExportCsv}
           disabled={filteredRowCount === 0}
-          className="p-1.5 text-muted hover:text-primary hover:bg-elevated rounded transition cursor-pointer disabled:opacity-30 disabled:cursor-not-allowed ml-0.5"
+          className="w-6 h-6 text-muted hover:text-primary hover:bg-elevated rounded transition-colors cursor-pointer disabled:opacity-30 disabled:cursor-not-allowed flex items-center justify-center shrink-0"
           title={isRedis ? "Export Key Data" : "Export to CSV"}
         >
           <Download className="w-3.5 h-3.5" />

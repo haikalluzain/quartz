@@ -293,9 +293,10 @@ export default function App() {
       dbName: string,
       schemaName: string,
       tableName: string,
+      forceRefresh = false,
     ) => {
       const key = `${schemaName}.${tableName}`
-      if (tableDetailsCache[key]) return tableDetailsCache[key]
+      if (!forceRefresh && tableDetailsCache[key]) return tableDetailsCache[key]
 
       setIsLoadingTableDetails(true)
       try {
@@ -1479,6 +1480,7 @@ export default function App() {
     engineOverride?: string,
     limit: number = 100,
     initialEdit?: boolean,
+    forceRefresh: boolean = false,
   ) => {
     setActiveConnectionId(sourceId)
     setSelectedDatabases((prev) => ({ ...prev, [sourceId]: dbName }))
@@ -1566,7 +1568,7 @@ export default function App() {
     }
 
     // Preload table details so primary keys and metadata are immediately available
-    loadTableDetails(sourceId, dbName, schemaName, tblName)
+    loadTableDetails(sourceId, dbName, schemaName, tblName, forceRefresh)
 
     // Execute immediately for this specific tab to render data list
     return handleExecuteQuery(sourceId, sql, dbName, tabId)
@@ -2573,10 +2575,19 @@ export default function App() {
                 }}
                 initialQuery={currentTabQuery}
                 onQueryChange={handleQueryChange}
-                onRefresh={(queryOverride?: string) => {
-                  const db = currentTabDb
-                  const sc = currentTabSchema || ""
-                  const tbl = activeTab.tableName || selectedTable || ""
+                onRefresh={(
+                  queryOverride?: string,
+                  dbOverride?: string,
+                  schemaOverride?: string,
+                  tableOverride?: string,
+                ) => {
+                  const db = dbOverride || currentTabDb
+                  const sc =
+                    schemaOverride !== undefined
+                      ? schemaOverride
+                      : currentTabSchema || ""
+                  const tbl =
+                    tableOverride || activeTab.tableName || selectedTable || ""
                   if (queryOverride) {
                     return handleExecuteQuery(
                       activeSourceId,
@@ -2591,6 +2602,9 @@ export default function App() {
                       sc,
                       tbl,
                       activeSource?.config?.engine,
+                      100,
+                      false,
+                      true,
                     )
                   }
                 }}

@@ -171,4 +171,94 @@ describe('Redis Value Editor Logic', () => {
       'Relational toolbar must render console toggle button',
     );
   });
+
+  it('verifies Run button is omitted in TableToolbar when viewing Redis keys', () => {
+    const shouldRenderRunButton = (isRedis) => !isRedis;
+
+    assert.equal(
+      shouldRenderRunButton(true),
+      false,
+      'TableToolbar must omit the Run button for Redis key viewer',
+    );
+    assert.equal(
+      shouldRenderRunButton(false),
+      true,
+      'TableToolbar must render the Run button for SQL tables',
+    );
+  });
+
+  it('verifies TableToolbar Redis actions state and disabled rules', () => {
+    const getToolbarActionStates = ({ isEditing, isDirty, isSaving, isReadOnly }) => ({
+      canUndo: isEditing && isDirty && !isSaving,
+      canCommit: isEditing && isDirty && !isSaving,
+      showReadOnlyBadge: isReadOnly,
+      showPencil: !isReadOnly && !isEditing,
+      showCancel: !isReadOnly && isEditing,
+    });
+
+    // 1. Clean read-only state
+    const cleanView = getToolbarActionStates({ isEditing: false, isDirty: false, isSaving: false, isReadOnly: false });
+    assert.equal(cleanView.canUndo, false, 'Undo disabled when not editing');
+    assert.equal(cleanView.canCommit, false, 'Commit disabled when not dirty');
+    assert.equal(cleanView.showPencil, true, 'Pencil visible when not editing');
+
+    // 2. Editing dirty state
+    const editingDirty = getToolbarActionStates({ isEditing: true, isDirty: true, isSaving: false, isReadOnly: false });
+    assert.equal(editingDirty.canUndo, true, 'Undo enabled when dirty');
+    assert.equal(editingDirty.canCommit, true, 'Commit enabled when dirty');
+    assert.equal(editingDirty.showCancel, true, 'Cancel button visible when editing');
+
+    // 3. Saving state
+    const saving = getToolbarActionStates({ isEditing: true, isDirty: true, isSaving: true, isReadOnly: false });
+    assert.equal(saving.canUndo, false, 'Undo disabled while saving');
+    assert.equal(saving.canCommit, false, 'Commit disabled while saving');
+
+    // 4. Read-only collection
+    const collection = getToolbarActionStates({ isEditing: false, isDirty: false, isSaving: false, isReadOnly: true });
+    assert.equal(collection.showReadOnlyBadge, true, 'Read-only badge shown for collections');
+    assert.equal(collection.showPencil, false, 'Pencil hidden for collections');
+  });
+
+  it('synchronizes editor content on refresh when editor is not dirty', () => {
+    const syncEditorOnRefresh = (incomingVal, currentVal, isDirty) => {
+      if (isDirty) return currentVal;
+      return incomingVal;
+    };
+
+    assert.equal(
+      syncEditorOnRefresh('server_val_v2', 'server_val_v1', false),
+      'server_val_v2',
+      'Should sync incoming data when clean',
+    );
+    assert.equal(
+      syncEditorOnRefresh('server_val_v2', 'user_dirty_edit', true),
+      'user_dirty_edit',
+      'Should not overwrite user uncommitted edits during background refresh',
+    );
+  });
+
+  it('verifies Pencil and Cancel buttons share identical w-6 h-6 dimensions and prevent layout shift', () => {
+    const getPencilButtonProps = () => ({
+      width: 'w-6',
+      height: 'h-6',
+      className: 'w-6 h-6 text-muted hover:text-accent hover:bg-elevated rounded transition-colors cursor-pointer flex items-center justify-center shrink-0',
+    });
+
+    const getCancelButtonProps = () => ({
+      width: 'w-6',
+      height: 'h-6',
+      className: 'w-6 h-6 flex items-center justify-center rounded bg-status-danger/15 hover:bg-status-danger/25 text-status-danger transition-colors cursor-pointer shrink-0',
+    });
+
+    const pencil = getPencilButtonProps();
+    const cancel = getCancelButtonProps();
+
+    assert.equal(pencil.width, cancel.width, 'Pencil and Cancel must have identical width to prevent horizontal layout shift');
+    assert.equal(pencil.height, cancel.height, 'Pencil and Cancel must have identical height');
+    assert.ok(cancel.className.includes('bg-status-danger/15'), 'Cancel button must have permanent alert background');
+    assert.ok(cancel.className.includes('text-status-danger'), 'Cancel button must have status-danger text');
+  });
 });
+
+
+

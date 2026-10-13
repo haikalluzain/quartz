@@ -24,9 +24,6 @@ import {
   Copy,
   Check,
   Loader2,
-  Pencil,
-  ArrowUpFromLine,
-  Undo2,
 } from "lucide-react"
 import {
   classifyColumnEditor,
@@ -65,7 +62,12 @@ export interface TableViewProps {
   queryResult: QueryResult | null
   queryError: string | null
   isExecuting: boolean
-  onRefresh: (queryOverride?: string) => void
+  onRefresh: (
+    queryOverride?: string,
+    dbOverride?: string,
+    schemaOverride?: string,
+    tableOverride?: string,
+  ) => void | Promise<any>
   onStop?: () => void
   schemaCatalog?: Record<string, Record<string, string[]>>
   initialQuery?: string
@@ -254,7 +256,7 @@ export const TableView: React.FC<TableViewProps> = ({
 
     try {
       const sqlToRun = !isRedis && isConsoleOpen ? editorQuery : undefined
-      await Promise.resolve(onRefresh(sqlToRun))
+      await Promise.resolve(onRefresh(sqlToRun, database, schema, table))
     } finally {
       const elapsed = Date.now() - startTime
       const ROTATION_MS = 1000
@@ -271,7 +273,7 @@ export const TableView: React.FC<TableViewProps> = ({
   const handleRun = (customSql?: string) => {
     const sqlToRun =
       customSql || (!isRedis && isConsoleOpen ? editorQuery : undefined)
-    onRefresh(sqlToRun)
+    onRefresh(sqlToRun, database, schema, table)
   }
 
   // Internal table details fallback in case parent didn't have it loaded yet
@@ -551,6 +553,17 @@ export const TableView: React.FC<TableViewProps> = ({
     setIsRedisDirty(false)
     setRedisValidationError(null)
   }, [table, database, sourceId])
+
+  // Synchronize editor content on refresh if user has not made local unsaved edits
+  useEffect(() => {
+    if (isEditingRedis && !isRedisDirty && redisData) {
+      const raw = redisData?.rawString || ""
+      const json = redisData?.jsonString || ""
+      const resolved = resolveInitialEditContent(raw, json, redisViewMode)
+      setEditedRedisContent(resolved.content)
+      redisEditorHandleRef.current?.setValue(resolved.content)
+    }
+  }, [redisData, isEditingRedis, isRedisDirty, redisViewMode])
 
   const handleStartEditing = useCallback(() => {
     const raw = redisData?.rawString || ""
@@ -1545,6 +1558,15 @@ export const TableView: React.FC<TableViewProps> = ({
         isConsoleOpen={isConsoleOpen}
         isGridMaximized={isGridMaximized}
         isRedis={isRedis}
+        isEditingRedis={isEditingRedis}
+        isRedisDirty={isRedisDirty}
+        isSavingRedis={isSavingRedis}
+        redisSaveSuccess={redisSaveSuccess}
+        isRedisReadOnly={keyTypeDisplay !== "STRING"}
+        onStartEditRedis={handleStartEditing}
+        onCancelEditRedis={handleCancelEditing}
+        onRevertRedis={handleRevertRedisChanges}
+        onSaveRedis={() => void handleSaveRedisContent()}
         onRun={() => handleRun()}
         onRefreshClick={handleRefreshClick}
         onStop={onStop}
@@ -1759,72 +1781,6 @@ export const TableView: React.FC<TableViewProps> = ({
                   <Copy className="w-3.5 h-3.5" />
                 )}
               </button>
-
-              <div className="h-4 w-px bg-[#282723] mx-1 shrink-0" />
-
-              {/* In-Editor Value Modification Controls */}
-              {keyTypeDisplay !== "STRING" ? (
-                <span
-                  className="px-1 text-muted text-[11px] font-mono shrink-0"
-                  title="Complex collections (Hash, List, Set, ZSet) are read-only in this viewer"
-                >
-                  Read-only collection
-                </span>
-              ) : !isEditingRedis ? (
-                <button
-                  type="button"
-                  onClick={handleStartEditing}
-                  className="p-1.5 text-muted hover:text-accent hover:bg-elevated rounded transition cursor-pointer flex items-center justify-center shrink-0"
-                  title="Edit key value (E)"
-                >
-                  <Pencil className="w-3.5 h-3.5" />
-                </button>
-              ) : (
-                <div className="flex items-center gap-1 shrink-0">
-                  {/* Undo / Revert Button */}
-                  <button
-                    type="button"
-                    onClick={handleRevertRedisChanges}
-                    disabled={!isRedisDirty || isSavingRedis}
-                    className="p-1.5 text-muted hover:text-primary hover:bg-elevated rounded transition cursor-pointer disabled:opacity-30 disabled:cursor-not-allowed flex items-center justify-center shrink-0"
-                    title="Revert unsaved changes"
-                  >
-                    <Undo2 className="w-3.5 h-3.5" />
-                  </button>
-
-                  {/* Commit / Save Button */}
-                  <button
-                    type="button"
-                    onClick={() => void handleSaveRedisContent()}
-                    disabled={!isRedisDirty || isSavingRedis}
-                    className={`p-1.5 rounded transition cursor-pointer flex items-center justify-center shrink-0 disabled:opacity-30 disabled:cursor-not-allowed ${
-                      isRedisDirty
-                        ? "text-status-success hover:bg-elevated"
-                        : "text-muted hover:text-primary hover:bg-elevated"
-                    }`}
-                    title="Commit changes to Redis (⌘S)"
-                  >
-                    {isSavingRedis ? (
-                      <Loader2 className="w-3.5 h-3.5 animate-spin" />
-                    ) : redisSaveSuccess ? (
-                      <Check className="w-3.5 h-3.5 text-status-success" />
-                    ) : (
-                      <ArrowUpFromLine className="w-3.5 h-3.5" />
-                    )}
-                  </button>
-
-                  {/* Close / Exit Edit Mode Button */}
-                  <button
-                    type="button"
-                    onClick={handleCancelEditing}
-                    disabled={isSavingRedis}
-                    className="p-1.5 text-muted hover:text-status-danger hover:bg-elevated rounded transition cursor-pointer flex items-center justify-center shrink-0"
-                    title="Exit edit mode (Esc)"
-                  >
-                    <X className="w-3.5 h-3.5" />
-                  </button>
-                </div>
-              )}
             </div>
           </div>
 
@@ -1847,23 +1803,38 @@ export const TableView: React.FC<TableViewProps> = ({
                   </button>
                 </div>
               )}
-              <RedisValueEditor
-                ref={redisEditorHandleRef}
-                value={isEditingRedis ? editedRedisContent : redisFilteredContent}
-                mode={redisViewMode}
-                readOnly={!isEditingRedis}
-                onSave={(val) => void handleSaveRedisContent(val)}
-                onCancel={handleCancelEditing}
-                onDirtyChange={(dirty) => {
-                  setIsRedisDirty(dirty)
-                  if (redisValidationError) setRedisValidationError(null)
-                }}
-                placeholder={
-                  redisViewMode === "json"
-                    ? '{\n  "key": "value"\n}'
-                    : "Enter string value..."
-                }
-              />
+              <div className="flex-1 relative min-h-0 flex flex-col">
+                {/* Floating Editor Status Badge (Top-Right Corner) */}
+                <div className="absolute top-2.5 right-4 z-30 pointer-events-none select-none">
+                  {isEditingRedis ? (
+                    <span className="px-2 py-0.5 rounded text-[10px] font-mono uppercase font-semibold bg-accent/20 text-accent border border-accent/40 shadow-sm backdrop-blur-sm flex items-center gap-1.5 animate-in fade-in duration-150">
+                      <span className="w-1.5 h-1.5 rounded-full bg-accent animate-pulse" />
+                      Editing
+                    </span>
+                  ) : (
+                    <span className="px-2 py-0.5 rounded text-[10px] font-mono uppercase font-medium bg-[#1c1b18]/85 text-muted border border-border-base/60 shadow-sm backdrop-blur-sm animate-in fade-in duration-150">
+                      Read-Only
+                    </span>
+                  )}
+                </div>
+                <RedisValueEditor
+                  ref={redisEditorHandleRef}
+                  value={isEditingRedis ? editedRedisContent : redisFilteredContent}
+                  mode={redisViewMode}
+                  readOnly={!isEditingRedis}
+                  onSave={(val) => void handleSaveRedisContent(val)}
+                  onCancel={handleCancelEditing}
+                  onDirtyChange={(dirty) => {
+                    setIsRedisDirty(dirty)
+                    if (redisValidationError) setRedisValidationError(null)
+                  }}
+                  placeholder={
+                    redisViewMode === "json"
+                      ? '{\n  "key": "value"\n}'
+                      : "Enter string value..."
+                  }
+                />
+              </div>
             </div>
           ) : !isConnected ? (
             <div className="h-full flex flex-col items-center justify-center text-center p-6 text-muted">
