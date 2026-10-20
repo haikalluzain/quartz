@@ -75,18 +75,7 @@ func TestParseRedisCommandLineWithEscapedQuotes(t *testing.T) {
 
 func TestParseMultiLineRedisScript(t *testing.T) {
 	script := "DEL key1\nDEL \"key 2\"\n# comment line\n-- sql comment\n\nDEL key3"
-	lines := strings.Split(script, "\n")
-	var batches [][]string
-	for _, l := range lines {
-		l = strings.TrimSpace(l)
-		if l == "" || strings.HasPrefix(l, "#") || strings.HasPrefix(l, "--") {
-			continue
-		}
-		cmdArgs := parseRedisCommandLine(l)
-		if len(cmdArgs) > 0 {
-			batches = append(batches, cmdArgs)
-		}
-	}
+	batches := splitRedisScriptCommands(script)
 
 	if len(batches) != 3 {
 		t.Fatalf("expected 3 command batches, got %d", len(batches))
@@ -102,6 +91,32 @@ func TestParseMultiLineRedisScript(t *testing.T) {
 	}
 }
 
+func TestSplitRedisScriptCommands_MultiLineJSON(t *testing.T) {
+	// A SET command containing a multi-line formatted JSON string with internal newlines,
+	// brackets, and quoted properties must NOT be split into multiple commands.
+	query := "SET \"POG#52be744a\" \"{\n  \\\"name\\\": \\\"XL SATU\\\",\n  \\\"onboardingParameters\\\": [\n    {\n      \\\"code\\\": \\\"xyz\\\"\n    }\n  ]\n}\""
+
+	batches := splitRedisScriptCommands(query)
+	if len(batches) != 1 {
+		t.Fatalf("expected exactly 1 command batch, got %d: %v", len(batches), batches)
+	}
+
+	cmd := batches[0]
+	if len(cmd) != 3 {
+		t.Fatalf("expected 3 arguments (SET, key, json), got %d: %v", len(cmd), cmd)
+	}
+	if cmd[0] != "SET" {
+		t.Errorf("expected command 'SET', got %q", cmd[0])
+	}
+	if cmd[1] != "POG#52be744a" {
+		t.Errorf("expected key 'POG#52be744a', got %q", cmd[1])
+	}
+	expectedSubstring := `"onboardingParameters": [`
+	if !strings.Contains(cmd[2], expectedSubstring) {
+		t.Errorf("expected payload to contain %q, got %q", expectedSubstring, cmd[2])
+	}
+}
+
 func TestRedisNilHandling(t *testing.T) {
 	err := goredis.Nil
 	if !errors.Is(err, goredis.Nil) {
@@ -111,6 +126,7 @@ func TestRedisNilHandling(t *testing.T) {
 		t.Fatalf("expected error string 'redis: nil', got %q", err.Error())
 	}
 }
+
 
 
 
