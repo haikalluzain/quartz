@@ -6,6 +6,8 @@ import {
   placeholder as cmPlaceholder,
   gutter,
   GutterMarker,
+  highlightActiveLine,
+  highlightActiveLineGutter,
 } from '@codemirror/view';
 import { basicSetup } from 'codemirror';
 import { sql, PostgreSQL, MySQL, SQLite, StandardSQL } from '@codemirror/lang-sql';
@@ -19,6 +21,15 @@ import {
   TargetSqlResult,
 } from '../utils/sqlStatementParser';
 import { createContextAwareCompletionSource } from '../utils/sqlContextScanner';
+import { activeLineExtensions } from '../utils/editorActiveLine';
+
+// Extract default active line extensions from basicSetup so our focus-gated,
+// multi-line-suppressed active line extensions take precedence without duplication.
+const defaultActiveLine = highlightActiveLine();
+const defaultActiveLineGutter = highlightActiveLineGutter();
+const basicSetupWithoutActiveLine = (basicSetup as any[]).filter(
+  (ext) => ext !== defaultActiveLine && ext !== defaultActiveLineGutter
+);
 
 // Quartz Theme Specification
 const quartzTheme = EditorView.theme(
@@ -52,15 +63,41 @@ const quartzTheme = EditorView.theme(
     '.cm-line': {
       padding: '0 4px',
     },
-    '&.cm-focused .cm-cursor': {
+    '&.cm-focused .cm-cursor, .cm-cursor': {
       borderLeftColor: '#4FA39C',
       borderLeftWidth: '2px',
+      marginLeft: '-1px',
+      transform: 'scaleY(1.2)',
+      transformOrigin: 'center',
+    },
+    '&.cm-readonly-mode .cm-cursorLayer': {
+      animation: 'none !important',
+    },
+    '&.cm-focused .cm-matchingBracket, .cm-matchingBracket': {
+      backgroundColor: 'rgba(79, 163, 156, 0.22)',
+      color: '#FAF9F5 !important',
+      outline: '1px solid rgba(79, 163, 156, 0.45)',
+      outlineOffset: '-1px',
+      borderRadius: '2px',
+      borderBottom: 'none',
+    },
+    '&.cm-focused .cm-nonmatchingBracket, .cm-nonmatchingBracket': {
+      backgroundColor: 'rgba(201, 122, 114, 0.22)',
+      color: '#C97A72 !important',
+      outline: '1px solid rgba(201, 122, 114, 0.5)',
+      outlineOffset: '-1px',
+      borderRadius: '2px',
+      borderBottom: 'none',
     },
     '&.cm-focused .cm-selectionBackground, .cm-selectionBackground, ::selection': {
       backgroundColor: 'rgba(79, 163, 156, 0.25) !important',
     },
+    '&.cm-focused .cm-activeLine': {
+      backgroundColor: 'rgba(255, 255, 255, 0.035)',
+      width: '100%',
+    },
     '.cm-activeLine': {
-      backgroundColor: 'rgba(255, 255, 255, 0.03)',
+      backgroundColor: 'transparent',
       width: '100%',
     },
     '.cm-run-gutter': {
@@ -112,10 +149,15 @@ const quartzTheme = EditorView.theme(
       padding: 0,
       userSelect: 'none',
     },
+    '&.cm-focused .cm-activeLineGutter': {
+      backgroundColor: 'transparent',
+      color: '#FAF9F5',
+      fontWeight: '500',
+    },
     '.cm-activeLineGutter': {
       backgroundColor: 'transparent',
-      color: '#7E9F85',
-      fontWeight: '600',
+      color: '#78756D',
+      fontWeight: 'normal',
     },
     '.cm-lineNumbers .cm-gutterElement': {
       padding: '0 4px 0 2px',
@@ -527,7 +569,7 @@ export const SqlEditor: React.FC<SqlEditorProps> = ({
     const startState = EditorState.create({
       doc: value,
       extensions: [
-        basicSetup,
+        basicSetupWithoutActiveLine,
         runGutterCompartment.current.of(
           showRunGutter && !readOnly ? [runGutterMarkerField, runGutterExtension] : []
         ),
@@ -536,8 +578,12 @@ export const SqlEditor: React.FC<SqlEditorProps> = ({
         langCompartment.current.of(createSqlConfig()),
         readOnlyCompartment.current.of(
           readOnly
-            ? [EditorState.readOnly.of(true), EditorView.editable.of(false)]
-            : [EditorState.readOnly.of(false), EditorView.editable.of(true)]
+            ? [
+                EditorState.readOnly.of(true),
+                EditorView.editable.of(false),
+                EditorView.editorAttributes.of({ class: 'cm-readonly-mode' }),
+              ]
+            : [EditorState.readOnly.of(false), EditorView.editable.of(true), ...activeLineExtensions()]
         ),
         executeKeymap,
         updateListener,
@@ -589,8 +635,12 @@ export const SqlEditor: React.FC<SqlEditorProps> = ({
     view.dispatch({
       effects: readOnlyCompartment.current.reconfigure(
         readOnly
-          ? [EditorState.readOnly.of(true), EditorView.editable.of(false)]
-          : [EditorState.readOnly.of(false), EditorView.editable.of(true)]
+          ? [
+              EditorState.readOnly.of(true),
+              EditorView.editable.of(false),
+              EditorView.editorAttributes.of({ class: 'cm-readonly-mode' }),
+            ]
+          : [EditorState.readOnly.of(false), EditorView.editable.of(true), ...activeLineExtensions()]
       ),
     });
   }, [readOnly]);

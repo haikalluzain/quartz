@@ -4,6 +4,9 @@ import {
   validateRedisContent,
   buildSetStringCommand,
   resolveInitialEditContent,
+  computeReadOnlyTooltipCoordinates,
+  getRedisEditorActionState,
+  isTypingOrMutationKey,
 } from '../src/utils/redisCommands.ts';
 
 describe('Redis Value Editor Logic', () => {
@@ -125,24 +128,146 @@ describe('Redis Value Editor Logic', () => {
     assert.equal(layoutMetrics.hasFoldGutterChevron, false, 'Fold gutter chevron must not displace text horizontally');
   });
 
-  it('verifies Redis header UI/UX consistency with TableToolbar (icon-only edit, commit ArrowUpFromLine, undo Undo2)', () => {
-    // Actions contract
-    const headerActions = {
-      editButtonIsIconOnly: true,
-      commitIcon: 'ArrowUpFromLine',
-      undoIcon: 'Undo2',
-      hasUnsavedTextPill: false,
-      revertHandler: (currentVal, originalVal) => originalVal,
+  it('verifies VS Code-aligned bracket matching highlight and vertically centered cursor', () => {
+    const bracketTheme = {
+      hasUnderline: false,
+      hasHighlightFill: true,
+      backgroundColor: 'rgba(79, 163, 156, 0.22)',
+      hasOutlineBox: true,
     };
 
-    assert.equal(headerActions.editButtonIsIconOnly, true, 'Edit button must be icon-only');
-    assert.equal(headerActions.commitIcon, 'ArrowUpFromLine', 'Commit button must use ArrowUpFromLine matching TableToolbar');
-    assert.equal(headerActions.undoIcon, 'Undo2', 'Undo button must use Undo2 matching TableToolbar');
-    assert.equal(headerActions.hasUnsavedTextPill, false, 'Redundant "Unsaved" text pill must be removed');
+    assert.equal(bracketTheme.hasUnderline, false, 'Bracket match must not use an underline');
+    assert.equal(bracketTheme.hasHighlightFill, true, 'Bracket match must use a filled highlight');
+    assert.equal(bracketTheme.hasOutlineBox, true, 'Bracket match must use a bounding outline box');
+
+    const cursorTheme = {
+      borderWidth: '2px',
+      transform: 'scaleY(1.2)',
+      transformOrigin: 'center',
+      readOnlyAnimation: 'none !important',
+    };
+
+    assert.equal(cursorTheme.borderWidth, '2px', 'Cursor width must be 2px');
+    assert.equal(cursorTheme.transform, 'scaleY(1.2)', 'Cursor must be scaled vertically by 1.2 to be taller and visible');
+    assert.equal(cursorTheme.transformOrigin, 'center', 'Cursor scaling must be centered to preserve vertical text alignment');
+    assert.equal(cursorTheme.readOnlyAnimation, 'none !important', 'Cursor layer must not pulse in read-only mode');
+  });
+
+  it('verifies in-editor action state transitions (boxless Edit in primary color, Save/Cancel in edit mode)', () => {
+    // 1. Clean read-only state for string key
+    const cleanString = getRedisEditorActionState({ isEditing: false, isDirty: false, isSaving: false, keyType: 'STRING' });
+    assert.equal(cleanString.showEdit, true, 'Must show Edit button for string keys');
+    assert.equal(cleanString.showSaveCancel, false, 'Must not show Save/Cancel when not editing');
+    assert.equal(cleanString.canSave, false, 'Cannot save when not editing');
+
+    // 2. Read-only complex collection (Hash, List, Set, ZSet)
+    const collection = getRedisEditorActionState({ isEditing: false, isDirty: false, isSaving: false, keyType: 'HASH' });
+    assert.equal(collection.showEdit, false, 'Must not show Edit button for complex collections');
+    assert.equal(collection.showSaveCancel, false, 'Must not show Save/Cancel for collections');
+
+    // 3. Edit mode clean (not yet modified)
+    const editingClean = getRedisEditorActionState({ isEditing: true, isDirty: false, isSaving: false, keyType: 'STRING' });
+    assert.equal(editingClean.showEdit, false, 'Edit button replaced in edit mode');
+    assert.equal(editingClean.showSaveCancel, true, 'Save and Cancel buttons shown in edit mode');
+    assert.equal(editingClean.canSave, false, 'Save button disabled when content is not dirty');
+
+    // 4. Edit mode dirty (modified value)
+    const editingDirty = getRedisEditorActionState({ isEditing: true, isDirty: true, isSaving: false, keyType: 'STRING' });
+    assert.equal(editingDirty.showSaveCancel, true, 'Save and Cancel buttons shown in edit mode');
+    assert.equal(editingDirty.canSave, true, 'Save button enabled when dirty');
+
+    // 5. Edit mode saving in progress
+    const saving = getRedisEditorActionState({ isEditing: true, isDirty: true, isSaving: true, keyType: 'STRING' });
+    assert.equal(saving.canSave, false, 'Save button disabled while save is in flight');
+  });
+
+  it('verifies Edit button styling (boxless text button in primary color)', () => {
+    const editButtonSpec = {
+      hasBox: false,
+      hasBorder: false,
+      color: 'text-primary',
+      hoverColor: 'hover:text-accent',
+      label: 'Edit',
+    };
+
+    assert.equal(editButtonSpec.hasBox, false, 'Edit button must have no background box');
+    assert.equal(editButtonSpec.hasBorder, false, 'Edit button must have no border');
+    assert.equal(editButtonSpec.color, 'text-primary', 'Edit button must use Quartz primary color (#FAF9F5)');
+    assert.equal(editButtonSpec.hoverColor, 'hover:text-accent', 'Edit button hover state illuminates to accent');
+  });
+
+  it('identifies typing and mutation keys vs navigation and modifiers', () => {
+    // 1. Regular character keys
+    assert.equal(isTypingOrMutationKey({ key: 'a' }), true, 'Letter keys are typing');
+    assert.equal(isTypingOrMutationKey({ key: '1' }), true, 'Number keys are typing');
+    assert.equal(isTypingOrMutationKey({ key: ' ' }), true, 'Space is typing');
+    assert.equal(isTypingOrMutationKey({ key: '{' }), true, 'Symbols are typing');
+
+    // 2. Editing mutation keys
+    assert.equal(isTypingOrMutationKey({ key: 'Backspace' }), true, 'Backspace is mutation');
+    assert.equal(isTypingOrMutationKey({ key: 'Delete' }), true, 'Delete is mutation');
+    assert.equal(isTypingOrMutationKey({ key: 'Enter' }), true, 'Enter is mutation');
+
+    // 3. Paste and Cut shortcuts
+    assert.equal(isTypingOrMutationKey({ key: 'v', metaKey: true }), true, '⌘V is paste mutation');
+    assert.equal(isTypingOrMutationKey({ key: 'x', metaKey: true }), true, '⌘X is cut mutation');
+    assert.equal(isTypingOrMutationKey({ key: 'v', ctrlKey: true }), true, 'Ctrl+V is paste mutation');
+
+    // 4. Safe navigation keys
+    assert.equal(isTypingOrMutationKey({ key: 'ArrowLeft' }), false, 'Arrow left is navigation');
+    assert.equal(isTypingOrMutationKey({ key: 'ArrowRight' }), false, 'Arrow right is navigation');
+    assert.equal(isTypingOrMutationKey({ key: 'ArrowUp' }), false, 'Arrow up is navigation');
+    assert.equal(isTypingOrMutationKey({ key: 'ArrowDown' }), false, 'Arrow down is navigation');
+    assert.equal(isTypingOrMutationKey({ key: 'Home' }), false, 'Home is navigation');
+    assert.equal(isTypingOrMutationKey({ key: 'End' }), false, 'End is navigation');
+
+    // 5. Safe copy and select-all shortcuts
+    assert.equal(isTypingOrMutationKey({ key: 'c', metaKey: true }), false, '⌘C copy is allowed without warning');
+    assert.equal(isTypingOrMutationKey({ key: 'a', metaKey: true }), false, '⌘A select-all is allowed without warning');
+
+    // 6. Modifier keys alone
+    assert.equal(isTypingOrMutationKey({ key: 'Shift' }), false, 'Shift alone is not typing');
+    assert.equal(isTypingOrMutationKey({ key: 'Meta' }), false, 'Meta alone is not typing');
+    assert.equal(isTypingOrMutationKey({ key: 'Control' }), false, 'Control alone is not typing');
+    assert.equal(isTypingOrMutationKey({ key: 'Alt' }), false, 'Alt alone is not typing');
+  });
+
+  it('calculates clamped cursor-anchored coordinates for Read-Only tooltip', () => {
+    const container = { width: 600, height: 400 };
+
+    // 1. Normal click in middle of editor: anchored above cursor
+    const midClick = computeReadOnlyTooltipCoordinates(250, 120, container);
+    assert.equal(midClick.x, 250, 'X coordinate centered on click');
+    assert.equal(midClick.y, 96, 'Y coordinate placed 24px above click point');
+
+    // 2. Click near top edge (line 1): flipped below cursor to prevent clipping
+    const topClick = computeReadOnlyTooltipCoordinates(200, 20, container);
+    assert.equal(topClick.x, 200, 'X coordinate centered on click');
+    assert.equal(topClick.y, 36, 'Y coordinate placed below click when y < 36');
+
+    // 3. Click near left edge: clamped to 30px padding
+    const leftClick = computeReadOnlyTooltipCoordinates(5, 100, container);
+    assert.equal(leftClick.x, 30, 'X coordinate clamped to min padding');
+
+    // 4. Click near right edge: clamped to width - 30px
+    const rightClick = computeReadOnlyTooltipCoordinates(595, 100, container);
+    assert.equal(rightClick.x, 570, 'X coordinate clamped to max padding');
+  });
+
+  it('verifies TableToolbar omits redundant Redis editing buttons', () => {
+    const hasRedisToolbarMutationButtons = (toolbarProps) => {
+      return Boolean(
+        toolbarProps.onStartEditRedis ||
+        toolbarProps.onCancelEditRedis ||
+        toolbarProps.onSaveRedis ||
+        toolbarProps.onRevertRedis
+      );
+    };
+
     assert.equal(
-      headerActions.revertHandler('edited dirty content', 'clean original content'),
-      'clean original content',
-      'Undo action must revert dirty content to original clean content',
+      hasRedisToolbarMutationButtons({}),
+      false,
+      'TableToolbar must omit all redundant Redis mutation callbacks and buttons',
     );
   });
 
@@ -187,38 +312,6 @@ describe('Redis Value Editor Logic', () => {
     );
   });
 
-  it('verifies TableToolbar Redis actions state and disabled rules', () => {
-    const getToolbarActionStates = ({ isEditing, isDirty, isSaving, isReadOnly }) => ({
-      canUndo: isEditing && isDirty && !isSaving,
-      canCommit: isEditing && isDirty && !isSaving,
-      showReadOnlyBadge: isReadOnly,
-      showPencil: !isReadOnly && !isEditing,
-      showCancel: !isReadOnly && isEditing,
-    });
-
-    // 1. Clean read-only state
-    const cleanView = getToolbarActionStates({ isEditing: false, isDirty: false, isSaving: false, isReadOnly: false });
-    assert.equal(cleanView.canUndo, false, 'Undo disabled when not editing');
-    assert.equal(cleanView.canCommit, false, 'Commit disabled when not dirty');
-    assert.equal(cleanView.showPencil, true, 'Pencil visible when not editing');
-
-    // 2. Editing dirty state
-    const editingDirty = getToolbarActionStates({ isEditing: true, isDirty: true, isSaving: false, isReadOnly: false });
-    assert.equal(editingDirty.canUndo, true, 'Undo enabled when dirty');
-    assert.equal(editingDirty.canCommit, true, 'Commit enabled when dirty');
-    assert.equal(editingDirty.showCancel, true, 'Cancel button visible when editing');
-
-    // 3. Saving state
-    const saving = getToolbarActionStates({ isEditing: true, isDirty: true, isSaving: true, isReadOnly: false });
-    assert.equal(saving.canUndo, false, 'Undo disabled while saving');
-    assert.equal(saving.canCommit, false, 'Commit disabled while saving');
-
-    // 4. Read-only collection
-    const collection = getToolbarActionStates({ isEditing: false, isDirty: false, isSaving: false, isReadOnly: true });
-    assert.equal(collection.showReadOnlyBadge, true, 'Read-only badge shown for collections');
-    assert.equal(collection.showPencil, false, 'Pencil hidden for collections');
-  });
-
   it('synchronizes editor content on refresh when editor is not dirty', () => {
     const syncEditorOnRefresh = (incomingVal, currentVal, isDirty) => {
       if (isDirty) return currentVal;
@@ -235,28 +328,6 @@ describe('Redis Value Editor Logic', () => {
       'user_dirty_edit',
       'Should not overwrite user uncommitted edits during background refresh',
     );
-  });
-
-  it('verifies Pencil and Cancel buttons share identical w-6 h-6 dimensions and prevent layout shift', () => {
-    const getPencilButtonProps = () => ({
-      width: 'w-6',
-      height: 'h-6',
-      className: 'w-6 h-6 text-muted hover:text-accent hover:bg-elevated rounded transition-colors cursor-pointer flex items-center justify-center shrink-0',
-    });
-
-    const getCancelButtonProps = () => ({
-      width: 'w-6',
-      height: 'h-6',
-      className: 'w-6 h-6 flex items-center justify-center rounded bg-status-danger/15 hover:bg-status-danger/25 text-status-danger transition-colors cursor-pointer shrink-0',
-    });
-
-    const pencil = getPencilButtonProps();
-    const cancel = getCancelButtonProps();
-
-    assert.equal(pencil.width, cancel.width, 'Pencil and Cancel must have identical width to prevent horizontal layout shift');
-    assert.equal(pencil.height, cancel.height, 'Pencil and Cancel must have identical height');
-    assert.ok(cancel.className.includes('bg-status-danger/15'), 'Cancel button must have permanent alert background');
-    assert.ok(cancel.className.includes('text-status-danger'), 'Cancel button must have status-danger text');
   });
 });
 

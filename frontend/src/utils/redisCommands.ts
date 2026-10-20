@@ -95,3 +95,89 @@ export function resolveInitialEditContent(
     mode: "string",
   }
 }
+
+/**
+ * Calculates clamped coordinates for the "Read-Only" click tooltip inside the editor.
+ * Positions above cursor normally, or below when clicked near the top edge.
+ */
+export function computeReadOnlyTooltipCoordinates(
+  clickX: number,
+  clickY: number,
+  containerRect: { width: number; height: number }
+): { x: number; y: number } {
+  const x = Math.max(30, Math.min(containerRect.width - 30, clickX))
+  const y = clickY < 36 ? clickY + 16 : clickY - 24
+  return { x, y }
+}
+
+/**
+ * Resolves the state for Redis editor header actions (Edit vs Save/Cancel).
+ */
+export function getRedisEditorActionState(params: {
+  isEditing: boolean
+  isDirty: boolean
+  isSaving: boolean
+  keyType: string
+}): {
+  showEdit: boolean
+  showSaveCancel: boolean
+  canSave: boolean
+} {
+  const isString = (params.keyType || "").toUpperCase() === "STRING"
+  return {
+    showEdit: !params.isEditing && isString,
+    showSaveCancel: params.isEditing,
+    canSave: params.isEditing && params.isDirty && !params.isSaving,
+  }
+}
+
+/**
+ * Determines whether a keyboard event corresponds to an attempt to type or modify
+ * the editor content (character keys, backspace, delete, enter, paste, cut).
+ * Filters out navigation keys (arrows, home, end) and safe copy actions (⌘C, ⌘A).
+ */
+export function isTypingOrMutationKey(event: {
+  key: string
+  ctrlKey?: boolean
+  metaKey?: boolean
+  altKey?: boolean
+}): boolean {
+  if (["Shift", "Control", "Alt", "Meta", "CapsLock", "Escape", "Tab"].includes(event.key)) {
+    return false
+  }
+
+  // Navigation keys
+  if ([
+    "ArrowLeft", "ArrowRight", "ArrowUp", "ArrowDown",
+    "Home", "End", "PageUp", "PageDown",
+  ].includes(event.key)) {
+    return false
+  }
+
+  // Safe non-mutation shortcuts: Copy (⌘C) and Select-All (⌘A)
+  if ((event.metaKey || event.ctrlKey) && ["c", "C", "a", "A"].includes(event.key)) {
+    return false
+  }
+
+  // Cut or Paste shortcuts are mutation attempts
+  if ((event.metaKey || event.ctrlKey) && ["v", "V", "x", "X"].includes(event.key)) {
+    return true
+  }
+
+  // Other meta/ctrl combos (like ⌘P, ⌘S, ⌘R) are application commands
+  if (event.metaKey || event.ctrlKey) {
+    return false
+  }
+
+  // Common mutation keys
+  if (["Backspace", "Delete", "Enter"].includes(event.key)) {
+    return true
+  }
+
+  // Any single printable character (letters, numbers, symbols, whitespace)
+  if (event.key.length === 1) {
+    return true
+  }
+
+  return false
+}

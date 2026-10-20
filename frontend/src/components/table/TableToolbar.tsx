@@ -13,10 +13,6 @@ import {
   Code2,
   ChevronUp,
   ChevronDown,
-  Loader2,
-  Check,
-  Pencil,
-  X,
 } from "lucide-react"
 
 export interface TableToolbarProps {
@@ -32,15 +28,6 @@ export interface TableToolbarProps {
   isConsoleOpen: boolean
   isGridMaximized: boolean
   isRedis?: boolean
-  isEditingRedis?: boolean
-  isRedisDirty?: boolean
-  isSavingRedis?: boolean
-  redisSaveSuccess?: boolean
-  isRedisReadOnly?: boolean
-  onStartEditRedis?: () => void
-  onCancelEditRedis?: () => void
-  onRevertRedis?: () => void
-  onSaveRedis?: () => void
   onRun: () => void
   onRefreshClick: () => void
   onStop?: () => void
@@ -67,15 +54,6 @@ export const TableToolbar: React.FC<TableToolbarProps> = ({
   isConsoleOpen,
   isGridMaximized,
   isRedis = false,
-  isEditingRedis = false,
-  isRedisDirty = false,
-  isSavingRedis = false,
-  redisSaveSuccess = false,
-  isRedisReadOnly = false,
-  onStartEditRedis,
-  onCancelEditRedis,
-  onRevertRedis,
-  onSaveRedis,
   onRun,
   onRefreshClick,
   onStop,
@@ -218,74 +196,6 @@ export const TableToolbar: React.FC<TableToolbarProps> = ({
                 </span>
               )}
             </button>
-
-            <div className="h-4 w-px bg-[#282723] mx-1"></div>
-          </>
-        )}
-
-        {/* Redis Key Actions: Undo, Commit, Edit/Cancel */}
-        {isRedis && (
-          <>
-            {/* Undo / Revert Button */}
-            <button
-              type="button"
-              onClick={onRevertRedis}
-              disabled={!isEditingRedis || !isRedisDirty || isSavingRedis}
-              className="w-6 h-6 text-muted hover:text-primary hover:bg-elevated rounded transition-colors cursor-pointer disabled:opacity-30 disabled:cursor-not-allowed flex items-center justify-center shrink-0"
-              title="Revert unsaved changes"
-            >
-              <Undo2 className="w-3.5 h-3.5" />
-            </button>
-
-            {/* Commit / Save Button */}
-            <button
-              type="button"
-              onClick={onSaveRedis}
-              disabled={!isEditingRedis || !isRedisDirty || isSavingRedis}
-              className={`w-6 h-6 rounded transition-colors cursor-pointer flex items-center justify-center shrink-0 disabled:opacity-30 disabled:cursor-not-allowed ${
-                isRedisDirty
-                  ? "text-status-success hover:bg-elevated"
-                  : "text-muted hover:text-primary hover:bg-elevated"
-              }`}
-              title="Commit changes to Redis (⌘S)"
-            >
-              {isSavingRedis ? (
-                <Loader2 className="w-3.5 h-3.5 animate-spin" />
-              ) : redisSaveSuccess ? (
-                <Check className="w-3.5 h-3.5 text-status-success" />
-              ) : (
-                <ArrowUpFromLine className="w-3.5 h-3.5" />
-              )}
-            </button>
-
-            {/* Edit / Cancel Button */}
-            {isRedisReadOnly ? (
-              <span
-                className="px-1 text-muted text-[11px] font-mono shrink-0"
-                title="Complex collections (Hash, List, Set, ZSet) are read-only in this viewer"
-              >
-                Read-only collection
-              </span>
-            ) : !isEditingRedis ? (
-              <button
-                type="button"
-                onClick={onStartEditRedis}
-                className="w-6 h-6 text-muted hover:text-accent hover:bg-elevated rounded transition-colors cursor-pointer flex items-center justify-center shrink-0"
-                title="Edit key value (E)"
-              >
-                <Pencil className="w-3.5 h-3.5" />
-              </button>
-            ) : (
-              <button
-                type="button"
-                onClick={onCancelEditRedis}
-                disabled={isSavingRedis}
-                className="w-6 h-6 flex items-center justify-center rounded bg-status-danger/15 hover:bg-status-danger/25 text-status-danger transition-colors cursor-pointer shrink-0 disabled:opacity-50 disabled:cursor-not-allowed"
-                title="Exit edit mode (Esc)"
-              >
-                <X className="w-3.5 h-3.5" />
-              </button>
-            )}
 
             <div className="h-4 w-px bg-[#282723] mx-1"></div>
           </>

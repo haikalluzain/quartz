@@ -1,6 +1,7 @@
 import {
   useEffect,
   useRef,
+  useState,
   useImperativeHandle,
   forwardRef,
 } from "react"
@@ -29,6 +30,11 @@ import {
 import { closeBrackets, closeBracketsKeymap } from "@codemirror/autocomplete"
 import { json } from "@codemirror/lang-json"
 import { tags } from "@lezer/highlight"
+import { activeLineExtensions } from "../../utils/editorActiveLine"
+import {
+  computeReadOnlyTooltipCoordinates,
+  isTypingOrMutationKey,
+} from "../../utils/redisCommands"
 
 export interface RedisValueEditorHandle {
   getValue: () => string
@@ -80,21 +86,42 @@ const quartzRedisTheme = EditorView.theme(
       padding: "0 0 0 4px",
       lineHeight: "20px",
     },
-    "&.cm-focused .cm-cursor": {
+    "&.cm-focused .cm-cursor, .cm-cursor": {
       borderLeftColor: "#4FA39C",
       borderLeftWidth: "2px",
+      marginLeft: "-1px",
+      transform: "scaleY(1.2)",
+      transformOrigin: "center",
     },
-    ".cm-cursor": {
-      borderLeftColor: "#4FA39C",
-      borderLeftWidth: "2px",
+    "&.cm-readonly-mode .cm-cursorLayer": {
+      animation: "none !important",
     },
     "&.cm-focused .cm-selectionBackground, .cm-selectionBackground, ::selection": {
       backgroundColor: "rgba(79, 163, 156, 0.25) !important",
     },
     "&.cm-focused .cm-matchingBracket, .cm-matchingBracket": {
+      backgroundColor: "rgba(79, 163, 156, 0.22)",
+      color: "#FAF9F5 !important",
+      outline: "1px solid rgba(79, 163, 156, 0.45)",
+      outlineOffset: "-1px",
+      borderRadius: "2px",
+      borderBottom: "none",
+    },
+    "&.cm-focused .cm-nonmatchingBracket, .cm-nonmatchingBracket": {
+      backgroundColor: "rgba(201, 122, 114, 0.22)",
+      color: "#C97A72 !important",
+      outline: "1px solid rgba(201, 122, 114, 0.5)",
+      outlineOffset: "-1px",
+      borderRadius: "2px",
+      borderBottom: "none",
+    },
+    "&.cm-focused .cm-activeLine": {
+      backgroundColor: "rgba(255, 255, 255, 0.035)",
+      width: "100%",
+    },
+    ".cm-activeLine": {
       backgroundColor: "transparent",
-      color: "inherit",
-      borderBottom: "1px solid rgba(79, 163, 156, 0.6)",
+      width: "100%",
     },
     ".cm-gutters": {
       backgroundColor: "transparent",
@@ -103,6 +130,11 @@ const quartzRedisTheme = EditorView.theme(
       minWidth: "28px",
       padding: 0,
       userSelect: "none",
+    },
+    "&.cm-focused .cm-activeLineGutter": {
+      backgroundColor: "transparent",
+      color: "#FAF9F5",
+      fontWeight: "500",
     },
     ".cm-activeLineGutter": {
       backgroundColor: "transparent",
@@ -176,6 +208,20 @@ export const RedisValueEditor = forwardRef<
   const currentValRef = useRef<string>(value)
   const initialCleanValRef = useRef<string>(value)
   const isDirtyRef = useRef<boolean>(false)
+
+  // Floating transient "Read-Only" click tooltip
+  const [readOnlyTooltip, setReadOnlyTooltip] = useState<{ x: number; y: number } | null>(null)
+  const tooltipTimeoutRef = useRef<ReturnType<typeof setTimeout> | null>(null)
+  const readOnlyRef = useRef(readOnly)
+  readOnlyRef.current = readOnly
+
+  useEffect(() => {
+    return () => {
+      if (tooltipTimeoutRef.current) {
+        clearTimeout(tooltipTimeoutRef.current)
+      }
+    }
+  }, [])
 
   // Keep callback references stable to prevent recreation
   const onSaveRef = useRef(onSave)
@@ -272,12 +318,47 @@ export const RedisValueEditor = forwardRef<
         langCompartment.current.of(mode === "json" ? json() : []),
         readOnlyCompartment.current.of(
           readOnly
-            ? [EditorState.readOnly.of(true), EditorView.editable.of(false)]
-            : [EditorState.readOnly.of(false), EditorView.editable.of(true)],
+            ? [
+                EditorState.readOnly.of(true),
+                EditorView.editorAttributes.of({ class: "cm-readonly-mode" }),
+              ]
+            : [EditorState.readOnly.of(false), ...activeLineExtensions()],
         ),
         saveKeymap,
         keymap.of([...closeBracketsKeymap, ...defaultKeymap, ...historyKeymap]),
         updateListener,
+        EditorView.domEventHandlers({
+          keydown: (event, view) => {
+            if (readOnlyRef.current && isTypingOrMutationKey(event)) {
+              if (containerRef.current) {
+                const rect = containerRef.current.getBoundingClientRect()
+                const head = view.state.selection.main.head
+                const coords = view.coordsAtPos(head)
+                const clickX = coords ? coords.left - rect.left : rect.width / 2
+                const clickY = coords ? coords.top - rect.top : 20
+                const tooltipCoords = computeReadOnlyTooltipCoordinates(
+                  clickX,
+                  clickY,
+                  { width: rect.width, height: rect.height }
+                )
+                setReadOnlyTooltip(tooltipCoords)
+                if (tooltipTimeoutRef.current) {
+                  clearTimeout(tooltipTimeoutRef.current)
+                }
+                tooltipTimeoutRef.current = setTimeout(() => {
+                  setReadOnlyTooltip(null)
+                }, 1600)
+              }
+            }
+            return false
+          },
+          scroll: () => {
+            setReadOnlyTooltip(null)
+            if (tooltipTimeoutRef.current) {
+              clearTimeout(tooltipTimeoutRef.current)
+            }
+          },
+        }),
         cmPlaceholder(placeholder),
       ],
     })
@@ -333,18 +414,26 @@ export const RedisValueEditor = forwardRef<
 
   // Reconfigure readOnly state seamlessly without remounting or shifting layout
   useEffect(() => {
+    readOnlyRef.current = readOnly
     const view = editorViewRef.current
     if (!view) return
 
     view.dispatch({
       effects: readOnlyCompartment.current.reconfigure(
         readOnly
-          ? [EditorState.readOnly.of(true), EditorView.editable.of(false)]
-          : [EditorState.readOnly.of(false), EditorView.editable.of(true)],
+          ? [
+              EditorState.readOnly.of(true),
+              EditorView.editorAttributes.of({ class: "cm-readonly-mode" }),
+            ]
+          : [EditorState.readOnly.of(false), ...activeLineExtensions()],
       ),
     })
 
     if (!readOnly) {
+      setReadOnlyTooltip(null)
+      if (tooltipTimeoutRef.current) {
+        clearTimeout(tooltipTimeoutRef.current)
+      }
       initialCleanValRef.current = view.state.doc.toString()
       isDirtyRef.current = false
       setTimeout(() => {
@@ -356,8 +445,20 @@ export const RedisValueEditor = forwardRef<
   return (
     <div
       ref={containerRef}
-      className={`w-full h-full flex-1 overflow-hidden select-text ${className}`}
-    />
+      className={`w-full h-full flex-1 overflow-hidden select-text relative ${className}`}
+    >
+      {readOnlyTooltip && (
+        <div
+          style={{
+            left: readOnlyTooltip.x,
+            top: readOnlyTooltip.y,
+          }}
+          className="absolute -translate-x-1/2 z-40 pointer-events-none select-none px-2 py-0.5 rounded text-[10px] font-mono font-medium bg-[#1c1b18] text-primary border border-border-base/80 shadow-md backdrop-blur-sm animate-in fade-in zoom-in-95 duration-100"
+        >
+          Read-Only
+        </div>
+      )}
+    </div>
   )
 })
 

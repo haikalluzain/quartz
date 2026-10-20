@@ -609,13 +609,6 @@ export const TableView: React.FC<TableViewProps> = ({
     setEditedRedisContent("")
   }, [])
 
-  const handleRevertRedisChanges = useCallback(() => {
-    if (!isRedisDirty || isSavingRedis) return
-    redisEditorHandleRef.current?.setValue(editedRedisContent)
-    setIsRedisDirty(false)
-    setRedisValidationError(null)
-  }, [isRedisDirty, isSavingRedis, editedRedisContent])
-
   const handleSaveRedisContent = useCallback(
     async (contentOverride?: string) => {
       if (isSavingRedis) return
@@ -1558,15 +1551,6 @@ export const TableView: React.FC<TableViewProps> = ({
         isConsoleOpen={isConsoleOpen}
         isGridMaximized={isGridMaximized}
         isRedis={isRedis}
-        isEditingRedis={isEditingRedis}
-        isRedisDirty={isRedisDirty}
-        isSavingRedis={isSavingRedis}
-        redisSaveSuccess={redisSaveSuccess}
-        isRedisReadOnly={keyTypeDisplay !== "STRING"}
-        onStartEditRedis={handleStartEditing}
-        onCancelEditRedis={handleCancelEditing}
-        onRevertRedis={handleRevertRedisChanges}
-        onSaveRedis={() => void handleSaveRedisContent()}
         onRun={() => handleRun()}
         onRefreshClick={handleRefreshClick}
         onStop={onStop}
@@ -1804,18 +1788,47 @@ export const TableView: React.FC<TableViewProps> = ({
                 </div>
               )}
               <div className="flex-1 relative min-h-0 flex flex-col">
-                {/* Floating Editor Status Badge (Top-Right Corner) */}
-                <div className="absolute top-2.5 right-4 z-30 pointer-events-none select-none">
+                {/* In-Editor Redis Action Controls (Top-Right Corner) */}
+                <div className="absolute top-2.5 right-4 z-30 select-none">
                   {isEditingRedis ? (
-                    <span className="px-2 py-0.5 rounded text-[10px] font-mono uppercase font-semibold bg-accent/20 text-accent border border-accent/40 shadow-sm backdrop-blur-sm flex items-center gap-1.5 animate-in fade-in duration-150">
-                      <span className="w-1.5 h-1.5 rounded-full bg-accent animate-pulse" />
-                      Editing
-                    </span>
-                  ) : (
-                    <span className="px-2 py-0.5 rounded text-[10px] font-mono uppercase font-medium bg-[#1c1b18]/85 text-muted border border-border-base/60 shadow-sm backdrop-blur-sm animate-in fade-in duration-150">
-                      Read-Only
-                    </span>
-                  )}
+                    <div className="flex items-center gap-2.5">
+                      <button
+                        type="button"
+                        onClick={handleCancelEditing}
+                        disabled={isSavingRedis}
+                        className="text-xs font-medium text-muted hover:text-primary transition cursor-pointer disabled:opacity-50"
+                      >
+                        Cancel
+                      </button>
+                      <button
+                        type="button"
+                        onClick={() => void handleSaveRedisContent()}
+                        disabled={isSavingRedis || (!isRedisDirty && !redisSaveSuccess)}
+                        className={`text-xs font-semibold transition cursor-pointer flex items-center gap-1.5 ${
+                          redisSaveSuccess
+                            ? "text-status-success"
+                            : isRedisDirty
+                              ? "text-accent hover:text-accent-hover"
+                              : "text-muted/40 cursor-not-allowed"
+                        }`}
+                      >
+                        {isSavingRedis ? (
+                          <Loader2 className="w-3 h-3 animate-spin" />
+                        ) : redisSaveSuccess ? (
+                          <Check className="w-3 h-3 text-status-success" />
+                        ) : null}
+                        {redisSaveSuccess ? "Saved" : "Save"}
+                      </button>
+                    </div>
+                  ) : keyTypeDisplay === "STRING" ? (
+                    <button
+                      type="button"
+                      onClick={handleStartEditing}
+                      className="text-xs font-medium text-primary hover:text-accent transition cursor-pointer select-none"
+                    >
+                      Edit
+                    </button>
+                  ) : null}
                 </div>
                 <RedisValueEditor
                   ref={redisEditorHandleRef}
