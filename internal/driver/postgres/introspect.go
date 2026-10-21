@@ -5,6 +5,7 @@ import (
 	"fmt"
 	"strings"
 
+	"github.com/jackc/pgx/v5"
 	"quartz/internal/domain"
 )
 
@@ -352,11 +353,16 @@ func generateDDL(
 	indexes []IndexInfoOrDef,
 ) string {
 	var sb strings.Builder
-	sb.WriteString(fmt.Sprintf("CREATE TABLE %s.%s (\n", schema, table))
+	qualifiedTable := pgx.Identifier{schema, table}.Sanitize()
+	if schema == "" {
+		qualifiedTable = pgx.Identifier{table}.Sanitize()
+	}
+	sb.WriteString(fmt.Sprintf("CREATE TABLE %s (\n", qualifiedTable))
 
 	var lines []string
 	for _, col := range cols {
-		line := fmt.Sprintf("    %-22s %s", col.Name, col.DataType)
+		safeCol := pgx.Identifier{col.Name}.Sanitize()
+		line := fmt.Sprintf("    %-22s %s", safeCol, col.DataType)
 		if col.DefaultValue != "" {
 			line += " DEFAULT " + col.DefaultValue
 		}
@@ -368,14 +374,21 @@ func generateDDL(
 
 	// Add Table Constraints to DDL
 	for _, con := range cons {
+		safeConName := pgx.Identifier{con.Name}.Sanitize()
+		safeColName := pgx.Identifier{con.ColumnName}.Sanitize()
 		switch con.Type {
 		case "PRIMARY KEY":
-			lines = append(lines, fmt.Sprintf("    CONSTRAINT %s PRIMARY KEY (%s)", con.Name, con.ColumnName))
+			lines = append(lines, fmt.Sprintf("    CONSTRAINT %s PRIMARY KEY (%s)", safeConName, safeColName))
 		case "FOREIGN KEY":
-			lines = append(lines, fmt.Sprintf("    CONSTRAINT %s FOREIGN KEY (%s) REFERENCES %s.%s(%s)", con.Name, con.ColumnName, con.ForeignSchema, con.ForeignTable, con.ForeignColumn))
+			foreignRef := pgx.Identifier{con.ForeignSchema, con.ForeignTable}.Sanitize()
+			if con.ForeignSchema == "" {
+				foreignRef = pgx.Identifier{con.ForeignTable}.Sanitize()
+			}
+			safeForeignCol := pgx.Identifier{con.ForeignColumn}.Sanitize()
+			lines = append(lines, fmt.Sprintf("    CONSTRAINT %s FOREIGN KEY (%s) REFERENCES %s(%s)", safeConName, safeColName, foreignRef, safeForeignCol))
 		case "CHECK":
 			if con.CheckClause != "" {
-				lines = append(lines, fmt.Sprintf("    CONSTRAINT %s CHECK (%s)", con.Name, con.CheckClause))
+				lines = append(lines, fmt.Sprintf("    CONSTRAINT %s CHECK (%s)", safeConName, con.CheckClause))
 			}
 		}
 	}

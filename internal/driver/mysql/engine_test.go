@@ -1,6 +1,7 @@
 package mysql
 
 import (
+	"strings"
 	"testing"
 
 	"quartz/internal/domain"
@@ -20,6 +21,39 @@ func TestMySQLEngine_FormatDSN(t *testing.T) {
 	expectedPrefix := "app_user:secret_password@tcp(127.0.0.1:3306)/store_db"
 	if len(dsn) < len(expectedPrefix) || dsn[:len(expectedPrefix)] != expectedPrefix {
 		t.Fatalf("expected DSN to start with %q, got %q", expectedPrefix, dsn)
+	}
+	if !strings.Contains(dsn, "tls=false") {
+		t.Fatalf("expected tls=false for SSLModeDisable, got %q", dsn)
+	}
+}
+
+func TestMySQLEngine_FormatDSN_TLSModesAndSpecialChars(t *testing.T) {
+	tests := []struct {
+		mode    domain.SSLMode
+		wantTLS string
+	}{
+		{domain.SSLModeDisable, "tls=false"},
+		{domain.SSLModeRequire, "tls=skip-verify"},
+		{domain.SSLModeVerifyCA, "tls=" + mysqlTLSConfigVerifyCA},
+		{domain.SSLModeVerifyFull, "tls=true"},
+	}
+
+	for _, tt := range tests {
+		cfg := domain.ConnectionConfig{
+			Host:     "db.example.com",
+			Port:     3306,
+			User:     "user",
+			Password: "p@ss:w/rd?1#2",
+			Database: "prod",
+			SSLMode:  tt.mode,
+		}
+		dsn := formatDSN(cfg)
+		if !strings.Contains(dsn, tt.wantTLS) {
+			t.Errorf("mode %q: expected DSN to contain %q, got %q", tt.mode, tt.wantTLS, dsn)
+		}
+		if !strings.Contains(dsn, "p@ss:w/rd?1#2@tcp(db.example.com:3306)/prod") {
+			t.Errorf("mode %q: unexpected auth/addr formatting in DSN: %q", tt.mode, dsn)
+		}
 	}
 }
 

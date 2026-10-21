@@ -127,6 +127,27 @@ func TestRedisNilHandling(t *testing.T) {
 	}
 }
 
+func TestBuildRedisTLSConfig(t *testing.T) {
+	if cfg := buildRedisTLSConfig("redis.example.com", "disable"); cfg != nil {
+		t.Fatalf("expected nil TLSConfig for disable mode, got %+v", cfg)
+	}
+
+	reqCfg := buildRedisTLSConfig("redis.example.com", "require")
+	if reqCfg == nil || !reqCfg.InsecureSkipVerify || reqCfg.VerifyPeerCertificate != nil {
+		t.Fatalf("expected InsecureSkipVerify=true without custom verifier for require mode, got %+v", reqCfg)
+	}
+
+	caCfg := buildRedisTLSConfig("redis.example.com", "verify-ca")
+	if caCfg == nil || !caCfg.InsecureSkipVerify || caCfg.VerifyPeerCertificate == nil {
+		t.Fatalf("expected VerifyPeerCertificate callback for verify-ca mode, got %+v", caCfg)
+	}
+
+	fullCfg := buildRedisTLSConfig("redis.example.com", "verify-full")
+	if fullCfg == nil || fullCfg.InsecureSkipVerify || fullCfg.ServerName != "redis.example.com" {
+		t.Fatalf("expected strict verification with ServerName for verify-full mode, got %+v", fullCfg)
+	}
+}
+
 
 
 

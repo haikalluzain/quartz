@@ -2,8 +2,11 @@ package mysql
 
 import (
 	"context"
+	"crypto/tls"
+	"crypto/x509"
 	"database/sql"
 	"encoding/hex"
+	"errors"
 	"fmt"
 	"regexp"
 	"strings"
@@ -11,9 +14,45 @@ import (
 	"time"
 	"unicode/utf8"
 
-	_ "github.com/go-sql-driver/mysql"
+	mysqlDriver "github.com/go-sql-driver/mysql"
 	"quartz/internal/domain"
 )
+
+const mysqlTLSConfigVerifyCA = "quartz-verify-ca"
+
+func init() {
+	_ = mysqlDriver.RegisterTLSConfig(mysqlTLSConfigVerifyCA, &tls.Config{
+		InsecureSkipVerify:    true,
+		MinVersion:            tls.VersionTLS12,
+		VerifyPeerCertificate: verifyPeerCertCAOnly,
+	})
+}
+
+func verifyPeerCertCAOnly(rawCerts [][]byte, _ [][]*x509.Certificate) error {
+	if len(rawCerts) == 0 {
+		return errors.New("tls: no certificates presented by server")
+	}
+	certs := make([]*x509.Certificate, len(rawCerts))
+	for i, asn1Data := range rawCerts {
+		cert, err := x509.ParseCertificate(asn1Data)
+		if err != nil {
+			return fmt.Errorf("tls: failed to parse server certificate: %w", err)
+		}
+		certs[i] = cert
+	}
+	intermediates := x509.NewCertPool()
+	for _, cert := range certs[1:] {
+		intermediates.AddCert(cert)
+	}
+	_, err := certs[0].Verify(x509.VerifyOptions{
+		Intermediates: intermediates,
+	})
+	return err
+}
+
+func escapeBacktick(ident string) string {
+	return strings.ReplaceAll(ident, "`", "``")
+}
 
 type MySQLEngine struct {
 	mu     sync.RWMutex
@@ -23,6 +62,19 @@ type MySQLEngine struct {
 
 func NewMySQLEngine() *MySQLEngine {
 	return &MySQLEngine{}
+}
+
+func resolveMySQLTLSConfig(sslMode domain.SSLMode) string {
+	switch sslMode {
+	case domain.SSLModeRequire:
+		return "skip-verify"
+	case domain.SSLModeVerifyCA:
+		return mysqlTLSConfigVerifyCA
+	case domain.SSLModeVerifyFull:
+		return "true"
+	default:
+		return "false"
+	}
 }
 
 func formatDSN(cfg domain.ConnectionConfig) string {
@@ -39,24 +91,25 @@ func formatDSN(cfg domain.ConnectionConfig) string {
 		user = "root"
 	}
 
-	auth := user
-	if cfg.Password != "" {
-		auth = fmt.Sprintf("%s:%s", user, cfg.Password)
+	mc := mysqlDriver.NewConfig()
+	mc.User = user
+	mc.Passwd = cfg.Password
+	mc.Net = "tcp"
+	mc.Addr = fmt.Sprintf("%s:%d", host, port)
+	mc.DBName = cfg.Database
+	mc.ParseTime = true
+	mc.Loc = time.Local
+	mc.Timeout = 10 * time.Second
+	mc.TLSConfig = resolveMySQLTLSConfig(cfg.SSLMode)
+
+	if len(cfg.Options) > 0 {
+		mc.Params = make(map[string]string, len(cfg.Options))
+		for k, v := range cfg.Options {
+			mc.Params[k] = v
+		}
 	}
 
-	tlsParam := "false"
-	if cfg.SSLMode == domain.SSLModeRequire || cfg.SSLMode == domain.SSLModeVerifyCA || cfg.SSLMode == domain.SSLModeVerifyFull {
-		tlsParam = "skip-verify"
-	}
-
-	dbName := cfg.Database
-	if dbName != "" {
-		dbName = "/" + dbName
-	} else {
-		dbName = "/"
-	}
-
-	return fmt.Sprintf("%s@tcp(%s:%d)%s?parseTime=true&loc=Local&tls=%s&timeout=10s", auth, host, port, dbName, tlsParam)
+	return mc.FormatDSN()
 }
 
 func (e *MySQLEngine) Connect(ctx context.Context, cfg domain.ConnectionConfig) error {
@@ -693,7 +746,7 @@ func (e *MySQLEngine) GetTableDetails(ctx context.Context, schema string, table 
 
 	// 4. DDL
 	var ddl string
-	createRow := db.QueryRowContext(ctx, fmt.Sprintf("SHOW CREATE TABLE `%s`.`%s`", schema, table))
+	createRow := db.QueryRowContext(ctx, fmt.Sprintf("SHOW CREATE TABLE `%s`.`%s`", escapeBacktick(schema), escapeBacktick(table)))
 	var dummyTableName string
 	_ = createRow.Scan(&dummyTableName, &ddl)
 

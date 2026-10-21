@@ -3,6 +3,7 @@ package redis
 import (
 	"context"
 	"crypto/tls"
+	"crypto/x509"
 	"errors"
 	"fmt"
 	"strconv"
@@ -32,6 +33,49 @@ func parseRedisDB(dbStr string) int {
 	return 0
 }
 
+func buildRedisTLSConfig(host string, sslMode domain.SSLMode) *tls.Config {
+	switch sslMode {
+	case domain.SSLModeRequire:
+		return &tls.Config{
+			InsecureSkipVerify: true,
+			MinVersion:         tls.VersionTLS12,
+		}
+	case domain.SSLModeVerifyCA:
+		return &tls.Config{
+			InsecureSkipVerify: true,
+			MinVersion:         tls.VersionTLS12,
+			VerifyPeerCertificate: func(rawCerts [][]byte, _ [][]*x509.Certificate) error {
+				if len(rawCerts) == 0 {
+					return errors.New("tls: no certificates presented by server")
+				}
+				certs := make([]*x509.Certificate, len(rawCerts))
+				for i, asn1Data := range rawCerts {
+					cert, err := x509.ParseCertificate(asn1Data)
+					if err != nil {
+						return fmt.Errorf("tls: failed to parse server certificate: %w", err)
+					}
+					certs[i] = cert
+				}
+				intermediates := x509.NewCertPool()
+				for _, cert := range certs[1:] {
+					intermediates.AddCert(cert)
+				}
+				_, err := certs[0].Verify(x509.VerifyOptions{
+					Intermediates: intermediates,
+				})
+				return err
+			},
+		}
+	case domain.SSLModeVerifyFull:
+		return &tls.Config{
+			ServerName: host,
+			MinVersion: tls.VersionTLS12,
+		}
+	default:
+		return nil
+	}
+}
+
 func (e *RedisEngine) Connect(ctx context.Context, cfg domain.ConnectionConfig) error {
 	e.mu.Lock()
 	defer e.mu.Unlock()
@@ -57,16 +101,11 @@ func (e *RedisEngine) Connect(ctx context.Context, cfg domain.ConnectionConfig) 
 		DialTimeout:  5 * time.Second,
 		ReadTimeout:  10 * time.Second,
 		WriteTimeout: 10 * time.Second,
+		TLSConfig:    buildRedisTLSConfig(host, cfg.SSLMode),
 	}
 
 	if cfg.User != "" && cfg.User != "default" {
 		opt.Username = cfg.User
-	}
-
-	if cfg.SSLMode == domain.SSLModeRequire || cfg.SSLMode == domain.SSLModeVerifyCA || cfg.SSLMode == domain.SSLModeVerifyFull {
-		opt.TLSConfig = &tls.Config{
-			InsecureSkipVerify: true,
-		}
 	}
 
 	client := goredis.NewClient(opt)

@@ -1,8 +1,11 @@
 package postgres
 
 import (
+	"strings"
 	"testing"
 	"time"
+
+	"quartz/internal/domain"
 )
 
 func TestNormalizeValue(t *testing.T) {
@@ -35,5 +38,27 @@ func TestNormalizeValue(t *testing.T) {
 	}
 	if val := NormalizeValue("text"); val != "text" {
 		t.Errorf("expected 'text', got %v", val)
+	}
+}
+
+func TestGenerateDDL_QuotesIdentifiers(t *testing.T) {
+	ddl := generateDDL(
+		"public",
+		`user"table`,
+		[]domain.ColumnInfo{
+			{Name: "id", DataType: "integer", IsNullable: false},
+			{Name: "select", DataType: "text", IsNullable: true, DefaultValue: "'none'"},
+		},
+		[]domain.ConstraintInfo{
+			{Name: "pk_user", Type: "PRIMARY KEY", ColumnName: "id"},
+		},
+		nil,
+	)
+
+	if !strings.Contains(ddl, `CREATE TABLE "public"."user""table"`) {
+		t.Fatalf("expected sanitized table identifier in DDL, got:\n%s", ddl)
+	}
+	if !strings.Contains(ddl, `"select"`) {
+		t.Fatalf("expected sanitized reserved column name in DDL, got:\n%s", ddl)
 	}
 }
