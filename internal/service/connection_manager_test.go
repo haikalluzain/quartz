@@ -2,11 +2,16 @@ package service
 
 import (
 	"context"
+	"fmt"
 	"os"
 	"path/filepath"
+	"sync"
+	"sync/atomic"
 	"testing"
+	"time"
 
 	"quartz/internal/domain"
+	"quartz/internal/driver"
 	"quartz/internal/security"
 	"quartz/internal/storage"
 )
@@ -148,12 +153,72 @@ func TestConnectionManager_Disconnect_CascadesSubEngines(t *testing.T) {
 	}
 }
 
-type mockEngine struct{}
+func TestConnectionManager_EnsureDatabaseConnection_ConcurrentSinglePool(t *testing.T) {
+	keyring := security.NewKeyringService()
+	mgr := NewConnectionManager(keyring, nil)
 
-func (m *mockEngine) Connect(ctx context.Context, cfg domain.ConnectionConfig) error { return nil }
-func (m *mockEngine) Ping(ctx context.Context) error                                { return nil }
-func (m *mockEngine) Disconnect(ctx context.Context) error                          { return nil }
-func (m *mockEngine) Close() error                                                 { return nil }
+	parentID := "parent-pg"
+	mgr.configs[parentID] = domain.ConnectionConfig{
+		ID:       parentID,
+		Engine:   domain.EnginePostgres,
+		Database: "postgres",
+	}
+	mgr.engines[parentID] = &mockEngine{}
+
+	var connectCount int32
+	mgr.engineFactory = func(engineType domain.EngineType) (driver.Engine, error) {
+		return &mockEngine{
+			onConnect: func() {
+				atomic.AddInt32(&connectCount, 1)
+				time.Sleep(25 * time.Millisecond)
+			},
+		}, nil
+	}
+
+	const workers = 8
+	var wg sync.WaitGroup
+	wg.Add(workers)
+	errCh := make(chan error, workers)
+
+	for i := 0; i < workers; i++ {
+		go func() {
+			defer wg.Done()
+			subID, err := mgr.EnsureDatabaseConnection(context.Background(), parentID, "analytics")
+			if err != nil {
+				errCh <- err
+				return
+			}
+			if subID != "parent-pg:analytics" {
+				errCh <- fmt.Errorf("unexpected subID %q", subID)
+			}
+		}()
+	}
+
+	wg.Wait()
+	close(errCh)
+
+	for err := range errCh {
+		t.Fatalf("unexpected error in concurrent EnsureDatabaseConnection: %v", err)
+	}
+
+	if got := atomic.LoadInt32(&connectCount); got != 1 {
+		t.Fatalf("expected exactly 1 sub-engine Connect call across %d concurrent callers, got %d", workers, got)
+	}
+}
+
+type mockEngine struct {
+	onConnect func()
+}
+
+func (m *mockEngine) Connect(ctx context.Context, cfg domain.ConnectionConfig) error {
+	if m.onConnect != nil {
+		m.onConnect()
+	}
+	return nil
+}
+func (m *mockEngine) Ping(ctx context.Context) error       { return nil }
+func (m *mockEngine) Disconnect(ctx context.Context) error { return nil }
+func (m *mockEngine) Close() error                         { return nil }
 func (m *mockEngine) ExecuteQuery(ctx context.Context, query string, opts domain.ExecuteOptions) (*domain.QueryResult, error) {
 	return &domain.QueryResult{}, nil
 }

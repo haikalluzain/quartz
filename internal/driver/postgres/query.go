@@ -3,13 +3,11 @@ package postgres
 import (
 	"context"
 	"fmt"
-	"regexp"
 	"strings"
 	"time"
 
 	"github.com/jackc/pgx/v5"
 	"github.com/jackc/pgx/v5/pgtype"
-	"github.com/jackc/pgx/v5/pgxpool"
 	"quartz/internal/domain"
 )
 
@@ -52,7 +50,10 @@ func (e *PostgresEngine) ExecuteQuery(ctx context.Context, sqlQuery string, opts
 			defer func() {
 				resetCtx, resetCancel := context.WithTimeout(context.Background(), 2*time.Second)
 				defer resetCancel()
-				_, _ = conn.Exec(resetCtx, "RESET search_path")
+				if _, resetErr := conn.Exec(resetCtx, "RESET search_path"); resetErr != nil {
+					// Discard connection so a mutated search_path never leaks back into the pool
+					_ = conn.Hijack().Close()
+				}
 			}()
 		}
 	}
@@ -168,17 +169,6 @@ func (e *PostgresEngine) ExecuteBatch(ctx context.Context, statements []string, 
 	}
 	defer conn.Release()
 
-	if opts.Schema != "" && opts.Schema != "<schema>" {
-		safeSchema := pgx.Identifier{opts.Schema}.Sanitize()
-		if _, setErr := conn.Exec(queryCtx, fmt.Sprintf("SET search_path TO %s, public", safeSchema)); setErr == nil {
-			defer func() {
-				resetCtx, resetCancel := context.WithTimeout(context.Background(), 2*time.Second)
-				defer resetCancel()
-				_, _ = conn.Exec(resetCtx, "RESET search_path")
-			}()
-		}
-	}
-
 	tx, err := conn.Begin(queryCtx)
 	if err != nil {
 		return &domain.BatchResult{
@@ -189,6 +179,11 @@ func (e *PostgresEngine) ExecuteBatch(ctx context.Context, statements []string, 
 	}
 	defer tx.Rollback(queryCtx)
 
+	if opts.Schema != "" && opts.Schema != "<schema>" {
+		safeSchema := pgx.Identifier{opts.Schema}.Sanitize()
+		_, _ = tx.Exec(queryCtx, fmt.Sprintf("SET LOCAL search_path TO %s, public", safeSchema))
+	}
+
 	executedCount := 0
 	for i, stmt := range statements {
 		trimmed := strings.TrimSpace(stmt)
@@ -198,7 +193,6 @@ func (e *PostgresEngine) ExecuteBatch(ctx context.Context, statements []string, 
 		_, err := tx.Exec(queryCtx, trimmed)
 		if err != nil {
 			_ = tx.Rollback(queryCtx)
-			e.resyncSequences(queryCtx, conn, statements, opts.Schema)
 			return &domain.BatchResult{
 				Success:         false,
 				ExecutedCount:   executedCount,
@@ -211,7 +205,6 @@ func (e *PostgresEngine) ExecuteBatch(ctx context.Context, statements []string, 
 	}
 
 	if err := tx.Commit(queryCtx); err != nil {
-		e.resyncSequences(queryCtx, conn, statements, opts.Schema)
 		return &domain.BatchResult{
 			Success:         false,
 			ExecutedCount:   executedCount,
@@ -226,91 +219,5 @@ func (e *PostgresEngine) ExecuteBatch(ctx context.Context, statements []string, 
 		ExecutedCount: executedCount,
 		FailedIndex:   -1,
 	}, nil
-}
-
-// resyncSequences resets auto-increment / serial sequences to the actual MAX(id)
-// in tables targeted by failed INSERT statements, eliminating sequence gaps caused by aborted transactions.
-func (e *PostgresEngine) resyncSequences(ctx context.Context, conn *pgxpool.Conn, statements []string, defaultSchema string) {
-	tables := extractInsertTables(statements, defaultSchema)
-	if len(tables) == 0 {
-		return
-	}
-
-	resyncCtx, cancel := context.WithTimeout(context.Background(), 5*time.Second)
-	defer cancel()
-
-	for _, tbl := range tables {
-		query := `
-			SELECT 
-				c.column_name,
-				pg_get_serial_sequence(quote_ident($1) || '.' || quote_ident($2), c.column_name) AS seq_name
-			FROM information_schema.columns c
-			WHERE c.table_schema = $1 AND c.table_name = $2;
-		`
-		rows, err := conn.Query(resyncCtx, query, tbl.Schema, tbl.Table)
-		if err != nil {
-			continue
-		}
-
-		type colSeq struct {
-			colName string
-			seqName string
-		}
-		var seqs []colSeq
-		for rows.Next() {
-			var colName string
-			var seqName *string
-			if err := rows.Scan(&colName, &seqName); err == nil && seqName != nil && *seqName != "" {
-				seqs = append(seqs, colSeq{colName: colName, seqName: *seqName})
-			}
-		}
-		rows.Close()
-
-		for _, cs := range seqs {
-			maxQuery := fmt.Sprintf(
-				"SELECT COALESCE(MAX(%s), 0), COUNT(*) FROM %s.%s",
-				pgx.Identifier{cs.colName}.Sanitize(),
-				pgx.Identifier{tbl.Schema}.Sanitize(),
-				pgx.Identifier{tbl.Table}.Sanitize(),
-			)
-			var maxVal int64
-			var count int64
-			if err := conn.QueryRow(resyncCtx, maxQuery).Scan(&maxVal, &count); err == nil {
-				if count == 0 {
-					_, _ = conn.Exec(resyncCtx, "SELECT setval($1, 1, false)", cs.seqName)
-				} else {
-					_, _ = conn.Exec(resyncCtx, "SELECT setval($1, $2, true)", cs.seqName, maxVal)
-				}
-			}
-		}
-	}
-}
-
-// extractInsertTables extracts unique (schema, table) pairs from INSERT statements.
-func extractInsertTables(statements []string, defaultSchema string) []struct{ Schema, Table string } {
-	var results []struct{ Schema, Table string }
-	seen := make(map[string]bool)
-
-	re := regexp.MustCompile(`(?i)^\s*INSERT\s+INTO\s+(?:["` + "`" + `]?([^"` + "`" + `.\s]+)["` + "`" + `]?\.)?["` + "`" + `]?([^"` + "`" + `.\s(]+)["` + "`" + `]?`)
-
-	for _, stmt := range statements {
-		m := re.FindStringSubmatch(stmt)
-		if len(m) >= 3 {
-			s := m[1]
-			t := m[2]
-			if s == "" {
-				s = defaultSchema
-			}
-			if s == "" {
-				s = "public"
-			}
-			key := fmt.Sprintf("%s.%s", strings.ToLower(s), strings.ToLower(t))
-			if !seen[key] && t != "" {
-				seen[key] = true
-				results = append(results, struct{ Schema, Table string }{Schema: s, Table: t})
-			}
-		}
-	}
-	return results
 }
 

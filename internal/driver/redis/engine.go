@@ -188,8 +188,20 @@ func (e *RedisEngine) ListDatabases(ctx context.Context) ([]domain.DatabaseInfo,
 	}
 
 	currentDBIndex := parseRedisDB(e.config.Database)
+	dbCount := 16
+	if cfgRes, err := client.ConfigGet(ctx, "databases").Result(); err == nil {
+		if rawCount, ok := cfgRes["databases"]; ok {
+			if parsed, convErr := strconv.Atoi(strings.TrimSpace(rawCount)); convErr == nil && parsed > 0 {
+				dbCount = parsed
+			}
+		}
+	}
+	if currentDBIndex >= dbCount {
+		dbCount = currentDBIndex + 1
+	}
+
 	var databases []domain.DatabaseInfo
-	for i := 0; i < 16; i++ {
+	for i := 0; i < dbCount; i++ {
 		dbName := fmt.Sprintf("%d", i)
 		count, exists := keyCounts[dbName]
 		if !exists {
@@ -223,7 +235,7 @@ func (e *RedisEngine) ListSchemas(ctx context.Context) ([]domain.SchemaInfo, err
 	}, nil
 }
 
-// ListTables retrieves keys using non-blocking SCAN to protect production event loops.
+// ListTables retrieves keys using non-blocking SCAN and pipelines TYPE lookups to avoid N+1 round-trips.
 func (e *RedisEngine) ListTables(ctx context.Context, schema string) ([]domain.TableInfo, error) {
 	client := e.Client()
 	if client == nil {
@@ -232,13 +244,35 @@ func (e *RedisEngine) ListTables(ctx context.Context, schema string) ([]domain.T
 
 	// Use SCAN with maximum 250 items to avoid blocking or memory bloat
 	iter := client.Scan(ctx, 0, "*", 100).Iterator()
-	var tables []domain.TableInfo
-	count := 0
 	maxKeys := 250
+	keys := make([]string, 0, maxKeys)
 
 	for iter.Next(ctx) {
-		key := iter.Val()
-		keyType, _ := client.Type(ctx, key).Result()
+		keys = append(keys, iter.Val())
+		if len(keys) >= maxKeys {
+			break
+		}
+	}
+
+	if err := iter.Err(); err != nil {
+		return nil, fmt.Errorf("failed scanning redis keys: %w", err)
+	}
+
+	if len(keys) == 0 {
+		return []domain.TableInfo{}, nil
+	}
+
+	// Pipeline TYPE commands in a single round-trip instead of N+1 sequential calls
+	pipe := client.Pipeline()
+	typeCmds := make([]*goredis.StatusCmd, len(keys))
+	for i, key := range keys {
+		typeCmds[i] = pipe.Type(ctx, key)
+	}
+	_, _ = pipe.Exec(ctx)
+
+	tables := make([]domain.TableInfo, 0, len(keys))
+	for i, key := range keys {
+		keyType, _ := typeCmds[i].Result()
 		if keyType == "" {
 			keyType = "key"
 		}
@@ -251,15 +285,6 @@ func (e *RedisEngine) ListTables(ctx context.Context, schema string) ([]domain.T
 			EstimatedRowCount: 1,
 			TotalSizePretty:   keyType,
 		})
-
-		count++
-		if count >= maxKeys {
-			break
-		}
-	}
-
-	if err := iter.Err(); err != nil {
-		return nil, fmt.Errorf("failed scanning redis keys: %w", err)
 	}
 
 	return tables, nil
@@ -741,4 +766,3 @@ func (e *RedisEngine) ExecuteBatch(ctx context.Context, statements []string, opt
 		FailedIndex:   -1,
 	}, nil
 }
-

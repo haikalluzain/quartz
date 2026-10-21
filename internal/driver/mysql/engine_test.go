@@ -68,3 +68,24 @@ func TestNormalizeMySQLValue(t *testing.T) {
 		t.Fatalf("expected 'hello world', got %v", normalized)
 	}
 }
+
+func TestIsExecStatement(t *testing.T) {
+	tests := []struct {
+		sql  string
+		want bool
+	}{
+		{"SELECT * FROM users;", false},
+		{"-- header comment\nINSERT INTO users (name) VALUES ('alice');", true},
+		{"/* block comment */ UPDATE users SET active = 1;", true},
+		{"# hash comment\nDELETE FROM sessions;", true},
+		{"INSERT INTO users (name) VALUES ('bob') RETURNING id;", false},
+		{"SHOW TABLES;", false},
+		{"ALTER TABLE users ADD COLUMN age INT;", true},
+	}
+
+	for _, tt := range tests {
+		if got := isExecStatement(tt.sql); got != tt.want {
+			t.Errorf("isExecStatement(%q) = %v, want %v", tt.sql, got, tt.want)
+		}
+	}
+}

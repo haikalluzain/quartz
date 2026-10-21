@@ -3,6 +3,7 @@ package service
 import (
 	"context"
 	"fmt"
+	"log"
 	"strings"
 	"sync"
 	"time"
@@ -18,26 +19,48 @@ import (
 )
 
 type ConnectionManager struct {
-	mu      sync.RWMutex
-	engines map[string]driver.Engine
-	configs map[string]domain.ConnectionConfig
-	keyring *security.KeyringService
-	store   *storage.ConnectionStore
+	mu            sync.RWMutex
+	engines       map[string]driver.Engine
+	configs       map[string]domain.ConnectionConfig
+	subLocksMu    sync.Mutex
+	subLocks      map[string]*sync.Mutex
+	keyring       *security.KeyringService
+	store         *storage.ConnectionStore
+	engineFactory func(domain.EngineType) (driver.Engine, error)
 }
 
 func NewConnectionManager(keyring *security.KeyringService, store *storage.ConnectionStore) *ConnectionManager {
 	if store == nil {
-		store, _ = storage.NewConnectionStore()
+		var err error
+		store, err = storage.NewConnectionStore()
+		if err != nil {
+			log.Printf("warning: failed initializing connection store: %v", err)
+		}
 	}
 	return &ConnectionManager{
-		engines: make(map[string]driver.Engine),
-		configs: make(map[string]domain.ConnectionConfig),
-		keyring: keyring,
-		store:   store,
+		engines:  make(map[string]driver.Engine),
+		configs:  make(map[string]domain.ConnectionConfig),
+		subLocks: make(map[string]*sync.Mutex),
+		keyring:  keyring,
+		store:    store,
 	}
 }
 
+func (m *ConnectionManager) getSubLock(subID string) *sync.Mutex {
+	m.subLocksMu.Lock()
+	defer m.subLocksMu.Unlock()
+	lock, exists := m.subLocks[subID]
+	if !exists {
+		lock = &sync.Mutex{}
+		m.subLocks[subID] = lock
+	}
+	return lock
+}
+
 func (m *ConnectionManager) createEngine(engineType domain.EngineType) (driver.Engine, error) {
+	if m.engineFactory != nil {
+		return m.engineFactory(engineType)
+	}
 	switch engineType {
 	case domain.EnginePostgres, "":
 		return postgres.NewPostgresEngine(), nil
@@ -118,7 +141,7 @@ func (m *ConnectionManager) Connect(ctx context.Context, cfg domain.ConnectionCo
 	}
 
 	// Retrieve password from keyring if omitted in transient config
-	if cfg.Password == "" && cfg.ID != "" {
+	if cfg.Password == "" && cfg.ID != "" && m.keyring != nil {
 		if pw, err := m.keyring.GetPassword(cfg.ID); err == nil && pw != "" {
 			cfg.Password = pw
 		}
@@ -133,8 +156,10 @@ func (m *ConnectionManager) Connect(ctx context.Context, cfg domain.ConnectionCo
 		return "", err
 	}
 
-	if cfg.SavePassword && cfg.Password != "" {
-		_ = m.keyring.StorePassword(cfg.ID, cfg.Password)
+	if cfg.SavePassword && cfg.Password != "" && m.keyring != nil {
+		if err := m.keyring.StorePassword(cfg.ID, cfg.Password); err != nil {
+			log.Printf("warning: failed storing password in keyring for connection %s: %v", cfg.ID, err)
+		}
 	}
 
 	m.mu.Lock()
@@ -150,7 +175,9 @@ func (m *ConnectionManager) Connect(ctx context.Context, cfg domain.ConnectionCo
 
 	// Persist connected database configuration to local store
 	if m.store != nil {
-		_, _ = m.store.Save(safeCfg)
+		if _, err := m.store.Save(safeCfg); err != nil {
+			log.Printf("warning: failed persisting connection %s to local store: %v", cfg.ID, err)
+		}
 	}
 
 	return cfg.ID, nil
@@ -159,16 +186,26 @@ func (m *ConnectionManager) Connect(ctx context.Context, cfg domain.ConnectionCo
 func (m *ConnectionManager) Disconnect(ctx context.Context, connID string) error {
 	m.mu.Lock()
 	var toClose []driver.Engine
+	var removedIDs []string
 	prefix := connID + ":"
 
 	for id, eng := range m.engines {
 		if id == connID || strings.HasPrefix(id, prefix) {
 			toClose = append(toClose, eng)
+			removedIDs = append(removedIDs, id)
 			delete(m.engines, id)
 			delete(m.configs, id)
 		}
 	}
 	m.mu.Unlock()
+
+	if len(removedIDs) > 0 {
+		m.subLocksMu.Lock()
+		for _, id := range removedIDs {
+			delete(m.subLocks, id)
+		}
+		m.subLocksMu.Unlock()
+	}
 
 	if len(toClose) == 0 {
 		return domain.ErrConnectionNotFound
@@ -280,8 +317,8 @@ func (m *ConnectionManager) EnsureDatabaseConnection(ctx context.Context, parent
 	subEngine, subExists := m.engines[subID]
 	m.mu.RUnlock()
 
-	// If dbName is empty or parent is already connected to dbName, return parentConnID directly
-	if parentExists && (dbName == "" || parentCfg.Database == dbName) {
+	// If parent is already connected to dbName, return parentConnID directly
+	if parentExists && parentCfg.Database == dbName {
 		return parentConnID, nil
 	}
 
@@ -289,11 +326,35 @@ func (m *ConnectionManager) EnsureDatabaseConnection(ctx context.Context, parent
 		if err := subEngine.Ping(ctx); err == nil {
 			return subID, nil
 		}
-		_ = subEngine.Close()
 	}
 
 	if !parentExists {
 		return "", domain.ErrConnectionNotFound
+	}
+
+	// Serialize sub-connection creation per subID to prevent duplicate pool leaks under concurrent requests
+	subLock := m.getSubLock(subID)
+	subLock.Lock()
+	defer subLock.Unlock()
+
+	m.mu.RLock()
+	parentCfg, parentExists = m.configs[parentConnID]
+	subEngine, subExists = m.engines[subID]
+	m.mu.RUnlock()
+
+	if !parentExists {
+		return "", domain.ErrConnectionNotFound
+	}
+
+	if subExists && subEngine != nil {
+		if err := subEngine.Ping(ctx); err == nil {
+			return subID, nil
+		}
+		m.mu.Lock()
+		delete(m.engines, subID)
+		delete(m.configs, subID)
+		m.mu.Unlock()
+		_ = subEngine.Close()
 	}
 
 	// Clone parent configuration for the target database
@@ -317,6 +378,9 @@ func (m *ConnectionManager) EnsureDatabaseConnection(ctx context.Context, parent
 	}
 
 	m.mu.Lock()
+	if displaced, exists := m.engines[subID]; exists && displaced != nil && displaced != engine {
+		_ = displaced.Close()
+	}
 	m.engines[subID] = engine
 	safeCfg := subCfg
 	safeCfg.Password = ""
@@ -386,7 +450,9 @@ func (m *ConnectionManager) SaveConnection(cfg domain.ConnectionConfig) (*domain
 		cfg.ID = uuid.New().String()
 	}
 	if cfg.SavePassword && cfg.Password != "" && m.keyring != nil {
-		_ = m.keyring.StorePassword(cfg.ID, cfg.Password)
+		if err := m.keyring.StorePassword(cfg.ID, cfg.Password); err != nil {
+			log.Printf("warning: failed storing password in keyring for connection %s: %v", cfg.ID, err)
+		}
 	}
 	if m.store == nil {
 		sanitized := cfg
@@ -398,7 +464,9 @@ func (m *ConnectionManager) SaveConnection(cfg domain.ConnectionConfig) (*domain
 
 func (m *ConnectionManager) DeleteConnection(id string) error {
 	if m.keyring != nil {
-		_ = m.keyring.DeletePassword(id)
+		if err := m.keyring.DeletePassword(id); err != nil {
+			log.Printf("warning: failed deleting password from keyring for connection %s: %v", id, err)
+		}
 	}
 	if m.store != nil {
 		return m.store.Delete(id)
@@ -410,9 +478,12 @@ func (m *ConnectionManager) CloseAll() error {
 	m.mu.Lock()
 	defer m.mu.Unlock()
 
+	var firstErr error
 	for id, eng := range m.engines {
-		_ = eng.Close()
+		if err := eng.Close(); err != nil && firstErr == nil {
+			firstErr = err
+		}
 		delete(m.engines, id)
 	}
-	return nil
+	return firstErr
 }

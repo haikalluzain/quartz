@@ -25,7 +25,9 @@ func main() {
 	keyringService := security.NewKeyringService()
 	connManager := service.NewConnectionManager(keyringService, nil)
 	defer func() {
-		_ = connManager.CloseAll()
+		if err := connManager.CloseAll(); err != nil {
+			log.Printf("warning: error closing database connections on exit: %v", err)
+		}
 	}()
 
 	dbService := wailstransport.NewDatabaseService(connManager)

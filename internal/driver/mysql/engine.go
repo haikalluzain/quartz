@@ -8,7 +8,6 @@ import (
 	"encoding/hex"
 	"errors"
 	"fmt"
-	"regexp"
 	"strings"
 	"sync"
 	"time"
@@ -52,6 +51,65 @@ func verifyPeerCertCAOnly(rawCerts [][]byte, _ [][]*x509.Certificate) error {
 
 func escapeBacktick(ident string) string {
 	return strings.ReplaceAll(ident, "`", "``")
+}
+
+// stripLeadingSQLComments removes leading whitespace, single-line comments (-- or #),
+// and block comments (/* ... */) to expose the effective SQL statement verb.
+func stripLeadingSQLComments(sqlQuery string) string {
+	s := strings.TrimSpace(sqlQuery)
+	for len(s) > 0 {
+		if strings.HasPrefix(s, "--") || strings.HasPrefix(s, "#") {
+			if idx := strings.IndexByte(s, '\n'); idx != -1 {
+				s = strings.TrimSpace(s[idx+1:])
+			} else {
+				return ""
+			}
+		} else if strings.HasPrefix(s, "/*") {
+			if idx := strings.Index(s, "*/"); idx != -1 {
+				s = strings.TrimSpace(s[idx+2:])
+			} else {
+				return ""
+			}
+		} else {
+			break
+		}
+	}
+	return s
+}
+
+func isExecStatement(sqlQuery string) bool {
+	cleaned := strings.ToUpper(stripLeadingSQLComments(sqlQuery))
+	if cleaned == "" {
+		return false
+	}
+	// Statements with a RETURNING clause (e.g. MariaDB INSERT/DELETE ... RETURNING) return rows
+	if strings.Contains(cleaned, " RETURNING ") || strings.Contains(cleaned, "\nRETURNING ") {
+		return false
+	}
+	execPrefixes := []string{
+		"INSERT",
+		"REPLACE",
+		"UPDATE",
+		"DELETE",
+		"CREATE",
+		"ALTER",
+		"DROP",
+		"TRUNCATE",
+		"RENAME",
+		"SET",
+		"USE",
+		"GRANT",
+		"REVOKE",
+	}
+	for _, prefix := range execPrefixes {
+		if strings.HasPrefix(cleaned, prefix+" ") ||
+			strings.HasPrefix(cleaned, prefix+"\t") ||
+			strings.HasPrefix(cleaned, prefix+"\n") ||
+			strings.HasPrefix(cleaned, prefix+"\r") {
+			return true
+		}
+	}
+	return false
 }
 
 type MySQLEngine struct {
@@ -203,19 +261,7 @@ func (e *MySQLEngine) ExecuteQuery(ctx context.Context, sqlQuery string, opts do
 
 	start := time.Now()
 
-	// Check if this is a query returning rows or an exec command
-	trimmed := strings.TrimSpace(strings.ToUpper(sqlQuery))
-	isExec := strings.HasPrefix(trimmed, "INSERT") ||
-		strings.HasPrefix(trimmed, "UPDATE") ||
-		strings.HasPrefix(trimmed, "DELETE") ||
-		strings.HasPrefix(trimmed, "CREATE") ||
-		strings.HasPrefix(trimmed, "ALTER") ||
-		strings.HasPrefix(trimmed, "DROP") ||
-		strings.HasPrefix(trimmed, "TRUNCATE") ||
-		strings.HasPrefix(trimmed, "SET") ||
-		strings.HasPrefix(trimmed, "USE")
-
-	if isExec {
+	if isExecStatement(sqlQuery) {
 		res, err := db.ExecContext(queryCtx, sqlQuery)
 		duration := float64(time.Since(start).Microseconds()) / 1000.0
 		if err != nil {
@@ -355,7 +401,6 @@ func (e *MySQLEngine) ExecuteBatch(ctx context.Context, statements []string, opt
 		_, err := tx.ExecContext(queryCtx, trimmed)
 		if err != nil {
 			_ = tx.Rollback()
-			e.resyncAutoIncrement(ctx, statements, opts.Schema)
 			return &domain.BatchResult{
 				Success:         false,
 				ExecutedCount:   executedCount,
@@ -368,7 +413,6 @@ func (e *MySQLEngine) ExecuteBatch(ctx context.Context, statements []string, opt
 	}
 
 	if err := tx.Commit(); err != nil {
-		e.resyncAutoIncrement(ctx, statements, opts.Schema)
 		return &domain.BatchResult{
 			Success:         false,
 			ExecutedCount:   executedCount,
@@ -383,76 +427,6 @@ func (e *MySQLEngine) ExecuteBatch(ctx context.Context, statements []string, opt
 		ExecutedCount: executedCount,
 		FailedIndex:   -1,
 	}, nil
-}
-
-// resyncAutoIncrement resets AUTO_INCREMENT to MAX(col) + 1 for tables targeted by failed INSERTs,
-// eliminating auto-increment counter gaps caused by aborted transactions.
-func (e *MySQLEngine) resyncAutoIncrement(ctx context.Context, statements []string, defaultSchema string) {
-	tables := extractInsertTables(statements, defaultSchema)
-	if len(tables) == 0 {
-		return
-	}
-
-	db := e.DB()
-	if db == nil {
-		return
-	}
-
-	resyncCtx, cancel := context.WithTimeout(context.Background(), 5*time.Second)
-	defer cancel()
-
-	for _, tbl := range tables {
-		colQuery := `
-			SELECT column_name 
-			FROM information_schema.columns 
-			WHERE table_schema = ? AND table_name = ? AND extra LIKE '%auto_increment%'
-			LIMIT 1;
-		`
-		var autoCol string
-		if err := db.QueryRowContext(resyncCtx, colQuery, tbl.Schema, tbl.Table).Scan(&autoCol); err != nil || autoCol == "" {
-			continue
-		}
-
-		maxQuery := fmt.Sprintf("SELECT COALESCE(MAX(`%s`), 0) + 1 FROM `%s`.`%s`",
-			strings.ReplaceAll(autoCol, "`", "``"),
-			strings.ReplaceAll(tbl.Schema, "`", "``"),
-			strings.ReplaceAll(tbl.Table, "`", "``"),
-		)
-		var nextVal int64
-		if err := db.QueryRowContext(resyncCtx, maxQuery).Scan(&nextVal); err == nil {
-			alterQuery := fmt.Sprintf("ALTER TABLE `%s`.`%s` AUTO_INCREMENT = %d",
-				strings.ReplaceAll(tbl.Schema, "`", "``"),
-				strings.ReplaceAll(tbl.Table, "`", "``"),
-				nextVal,
-			)
-			_, _ = db.ExecContext(resyncCtx, alterQuery)
-		}
-	}
-}
-
-// extractInsertTables extracts unique (schema, table) pairs from INSERT statements.
-func extractInsertTables(statements []string, defaultSchema string) []struct{ Schema, Table string } {
-	var results []struct{ Schema, Table string }
-	seen := make(map[string]bool)
-
-	re := regexp.MustCompile(`(?i)^\s*INSERT\s+INTO\s+(?:["` + "`" + `]?([^"` + "`" + `.\s]+)["` + "`" + `]?\.)?["` + "`" + `]?([^"` + "`" + `.\s(]+)["` + "`" + `]?`)
-
-	for _, stmt := range statements {
-		m := re.FindStringSubmatch(stmt)
-		if len(m) >= 3 {
-			s := m[1]
-			t := m[2]
-			if s == "" {
-				s = defaultSchema
-			}
-			key := fmt.Sprintf("%s.%s", strings.ToLower(s), strings.ToLower(t))
-			if !seen[key] && t != "" {
-				seen[key] = true
-				results = append(results, struct{ Schema, Table string }{Schema: s, Table: t})
-			}
-		}
-	}
-	return results
 }
 
 func normalizeMySQLValue(val any) any {
