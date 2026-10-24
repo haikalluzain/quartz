@@ -11,6 +11,83 @@ import (
 	"quartz/internal/domain"
 )
 
+func resolvePgIsoLevel(mode string) pgx.TxIsoLevel {
+	switch strings.ToLower(strings.TrimSpace(mode)) {
+	case "read_committed":
+		return pgx.ReadCommitted
+	case "repeatable_read":
+		return pgx.RepeatableRead
+	case "serializable":
+		return pgx.Serializable
+	default:
+		return ""
+	}
+}
+
+func (e *PostgresEngine) SetTransactionMode(ctx context.Context, mode string) error {
+	normalized := strings.ToLower(strings.TrimSpace(mode))
+	if normalized == "" {
+		normalized = "auto"
+	}
+
+	e.txMu.Lock()
+	defer e.txMu.Unlock()
+
+	if normalized == "auto" && e.activeTx != nil {
+		rollbackCtx, cancel := context.WithTimeout(ctx, 5*time.Second)
+		_ = e.activeTx.Rollback(rollbackCtx)
+		cancel()
+		e.activeTx = nil
+		if e.activeConn != nil {
+			e.activeConn.Release()
+			e.activeConn = nil
+		}
+	}
+
+	e.txMode = normalized
+	return nil
+}
+
+func (e *PostgresEngine) CommitTransaction(ctx context.Context) error {
+	e.txMu.Lock()
+	defer e.txMu.Unlock()
+
+	if e.activeTx == nil {
+		return nil
+	}
+
+	commitCtx, cancel := context.WithTimeout(ctx, 10*time.Second)
+	defer cancel()
+
+	err := e.activeTx.Commit(commitCtx)
+	e.activeTx = nil
+	if e.activeConn != nil {
+		e.activeConn.Release()
+		e.activeConn = nil
+	}
+	return err
+}
+
+func (e *PostgresEngine) RollbackTransaction(ctx context.Context) error {
+	e.txMu.Lock()
+	defer e.txMu.Unlock()
+
+	if e.activeTx == nil {
+		return nil
+	}
+
+	rollbackCtx, cancel := context.WithTimeout(ctx, 10*time.Second)
+	defer cancel()
+
+	err := e.activeTx.Rollback(rollbackCtx)
+	e.activeTx = nil
+	if e.activeConn != nil {
+		e.activeConn.Release()
+		e.activeConn = nil
+	}
+	return err
+}
+
 func (e *PostgresEngine) ExecuteQuery(ctx context.Context, sqlQuery string, opts domain.ExecuteOptions) (*domain.QueryResult, error) {
 	e.mu.RLock()
 	pool := e.pool
@@ -33,6 +110,69 @@ func (e *PostgresEngine) ExecuteQuery(ctx context.Context, sqlQuery string, opts
 	}
 
 	start := time.Now()
+	trimmedUpper := strings.TrimSuffix(strings.TrimSpace(strings.ToUpper(sqlQuery)), ";")
+
+	e.txMu.Lock()
+	manualMode := e.txMode != "" && e.txMode != "auto"
+	if manualMode || e.activeTx != nil {
+		if trimmedUpper == "COMMIT" || trimmedUpper == "END" {
+			e.txMu.Unlock()
+			err := e.CommitTransaction(queryCtx)
+			duration := float64(time.Since(start).Microseconds()) / 1000.0
+			if err != nil {
+				return &domain.QueryResult{DurationMs: duration, ExecutionError: err.Error()}, err
+			}
+			return &domain.QueryResult{Columns: []domain.ColumnDef{}, Rows: [][]any{}, DurationMs: duration}, nil
+		}
+		if trimmedUpper == "ROLLBACK" || trimmedUpper == "ABORT" {
+			e.txMu.Unlock()
+			err := e.RollbackTransaction(queryCtx)
+			duration := float64(time.Since(start).Microseconds()) / 1000.0
+			if err != nil {
+				return &domain.QueryResult{DurationMs: duration, ExecutionError: err.Error()}, err
+			}
+			return &domain.QueryResult{Columns: []domain.ColumnDef{}, Rows: [][]any{}, DurationMs: duration}, nil
+		}
+	}
+
+	if manualMode {
+		defer e.txMu.Unlock()
+
+		if e.activeTx == nil {
+			conn, err := pool.Acquire(queryCtx)
+			if err != nil {
+				duration := float64(time.Since(start).Microseconds()) / 1000.0
+				return &domain.QueryResult{DurationMs: duration, ExecutionError: err.Error()}, err
+			}
+			txOpts := pgx.TxOptions{IsoLevel: resolvePgIsoLevel(e.txMode)}
+			tx, err := conn.BeginTx(queryCtx, txOpts)
+			if err != nil {
+				conn.Release()
+				duration := float64(time.Since(start).Microseconds()) / 1000.0
+				return &domain.QueryResult{DurationMs: duration, ExecutionError: err.Error()}, err
+			}
+			e.activeConn = conn
+			e.activeTx = tx
+		}
+
+		if opts.Schema != "" && opts.Schema != "<schema>" {
+			safeSchema := pgx.Identifier{opts.Schema}.Sanitize()
+			_, _ = e.activeTx.Exec(queryCtx, fmt.Sprintf("SET LOCAL search_path TO %s, public", safeSchema))
+		}
+
+		rows, err := e.activeTx.Query(queryCtx, sqlQuery)
+		if err != nil {
+			duration := float64(time.Since(start).Microseconds()) / 1000.0
+			return &domain.QueryResult{
+				DurationMs:     duration,
+				ExecutionError: err.Error(),
+			}, err
+		}
+		defer rows.Close()
+
+		return scanPostgresRows(rows, limit, start)
+	}
+	e.txMu.Unlock()
 
 	conn, err := pool.Acquire(queryCtx)
 	if err != nil {
@@ -42,7 +182,12 @@ func (e *PostgresEngine) ExecuteQuery(ctx context.Context, sqlQuery string, opts
 			ExecutionError: err.Error(),
 		}, err
 	}
-	defer conn.Release()
+	hijacked := false
+	defer func() {
+		if !hijacked {
+			conn.Release()
+		}
+	}()
 
 	if opts.Schema != "" && opts.Schema != "<schema>" {
 		safeSchema := pgx.Identifier{opts.Schema}.Sanitize()
@@ -52,7 +197,8 @@ func (e *PostgresEngine) ExecuteQuery(ctx context.Context, sqlQuery string, opts
 				defer resetCancel()
 				if _, resetErr := conn.Exec(resetCtx, "RESET search_path"); resetErr != nil {
 					// Discard connection so a mutated search_path never leaks back into the pool
-					_ = conn.Hijack().Close()
+					hijacked = true
+					_ = conn.Hijack().Close(resetCtx)
 				}
 			}()
 		}
@@ -68,7 +214,10 @@ func (e *PostgresEngine) ExecuteQuery(ctx context.Context, sqlQuery string, opts
 	}
 	defer rows.Close()
 
-	// Extract Column Definitions
+	return scanPostgresRows(rows, limit, start)
+}
+
+func scanPostgresRows(rows pgx.Rows, limit int, start time.Time) (*domain.QueryResult, error) {
 	fields := rows.FieldDescriptions()
 	columns := make([]domain.ColumnDef, len(fields))
 	typeMap := pgtype.NewMap()
@@ -86,7 +235,6 @@ func (e *PostgresEngine) ExecuteQuery(ctx context.Context, sqlQuery string, opts
 		}
 	}
 
-	// Stream Rows efficiently into memory-conscious tuple arrays
 	capacity := limit
 	if capacity > 1000 {
 		capacity = 1000
@@ -220,4 +368,3 @@ func (e *PostgresEngine) ExecuteBatch(ctx context.Context, statements []string, 
 		FailedIndex:   -1,
 	}, nil
 }
-

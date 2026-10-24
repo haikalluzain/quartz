@@ -116,10 +116,73 @@ type MySQLEngine struct {
 	mu     sync.RWMutex
 	db     *sql.DB
 	config domain.ConnectionConfig
+
+	txMu     sync.Mutex
+	txMode   string
+	activeTx *sql.Tx
 }
 
 func NewMySQLEngine() *MySQLEngine {
-	return &MySQLEngine{}
+	return &MySQLEngine{
+		txMode: "auto",
+	}
+}
+
+func resolveMySQLIsoLevel(mode string) sql.IsolationLevel {
+	switch strings.ToLower(strings.TrimSpace(mode)) {
+	case "read_committed":
+		return sql.LevelReadCommitted
+	case "repeatable_read":
+		return sql.LevelRepeatableRead
+	case "serializable":
+		return sql.LevelSerializable
+	default:
+		return sql.LevelDefault
+	}
+}
+
+func (e *MySQLEngine) SetTransactionMode(ctx context.Context, mode string) error {
+	normalized := strings.ToLower(strings.TrimSpace(mode))
+	if normalized == "" {
+		normalized = "auto"
+	}
+
+	e.txMu.Lock()
+	defer e.txMu.Unlock()
+
+	if normalized == "auto" && e.activeTx != nil {
+		_ = e.activeTx.Rollback()
+		e.activeTx = nil
+	}
+
+	e.txMode = normalized
+	return nil
+}
+
+func (e *MySQLEngine) CommitTransaction(ctx context.Context) error {
+	e.txMu.Lock()
+	defer e.txMu.Unlock()
+
+	if e.activeTx == nil {
+		return nil
+	}
+
+	err := e.activeTx.Commit()
+	e.activeTx = nil
+	return err
+}
+
+func (e *MySQLEngine) RollbackTransaction(ctx context.Context) error {
+	e.txMu.Lock()
+	defer e.txMu.Unlock()
+
+	if e.activeTx == nil {
+		return nil
+	}
+
+	err := e.activeTx.Rollback()
+	e.activeTx = nil
+	return err
 }
 
 func resolveMySQLTLSConfig(sslMode domain.SSLMode) string {
@@ -174,6 +237,13 @@ func (e *MySQLEngine) Connect(ctx context.Context, cfg domain.ConnectionConfig) 
 	e.mu.Lock()
 	defer e.mu.Unlock()
 
+	e.txMu.Lock()
+	if e.activeTx != nil {
+		_ = e.activeTx.Rollback()
+		e.activeTx = nil
+	}
+	e.txMu.Unlock()
+
 	if e.db != nil {
 		_ = e.db.Close()
 		e.db = nil
@@ -221,6 +291,13 @@ func (e *MySQLEngine) Disconnect(ctx context.Context) error {
 	e.mu.Lock()
 	defer e.mu.Unlock()
 
+	e.txMu.Lock()
+	if e.activeTx != nil {
+		_ = e.activeTx.Rollback()
+		e.activeTx = nil
+	}
+	e.txMu.Unlock()
+
 	if e.db != nil {
 		_ = e.db.Close()
 		e.db = nil
@@ -260,9 +337,52 @@ func (e *MySQLEngine) ExecuteQuery(ctx context.Context, sqlQuery string, opts do
 	}
 
 	start := time.Now()
+	trimmedUpper := strings.TrimSuffix(strings.TrimSpace(strings.ToUpper(stripLeadingSQLComments(sqlQuery))), ";")
+
+	e.txMu.Lock()
+	manualMode := e.txMode != "" && e.txMode != "auto"
+	if manualMode || e.activeTx != nil {
+		if trimmedUpper == "COMMIT" {
+			e.txMu.Unlock()
+			err := e.CommitTransaction(queryCtx)
+			duration := float64(time.Since(start).Microseconds()) / 1000.0
+			if err != nil {
+				return &domain.QueryResult{DurationMs: duration, ExecutionError: err.Error()}, err
+			}
+			return &domain.QueryResult{Columns: []domain.ColumnDef{}, Rows: [][]any{}, DurationMs: duration}, nil
+		}
+		if trimmedUpper == "ROLLBACK" {
+			e.txMu.Unlock()
+			err := e.RollbackTransaction(queryCtx)
+			duration := float64(time.Since(start).Microseconds()) / 1000.0
+			if err != nil {
+				return &domain.QueryResult{DurationMs: duration, ExecutionError: err.Error()}, err
+			}
+			return &domain.QueryResult{Columns: []domain.ColumnDef{}, Rows: [][]any{}, DurationMs: duration}, nil
+		}
+	}
+
+	var execFn func(context.Context, string, ...any) (sql.Result, error) = db.ExecContext
+	var queryFn func(context.Context, string, ...any) (*sql.Rows, error) = db.QueryContext
+
+	if manualMode {
+		defer e.txMu.Unlock()
+		if e.activeTx == nil {
+			tx, err := db.BeginTx(queryCtx, &sql.TxOptions{Isolation: resolveMySQLIsoLevel(e.txMode)})
+			if err != nil {
+				duration := float64(time.Since(start).Microseconds()) / 1000.0
+				return &domain.QueryResult{DurationMs: duration, ExecutionError: err.Error()}, err
+			}
+			e.activeTx = tx
+		}
+		execFn = e.activeTx.ExecContext
+		queryFn = e.activeTx.QueryContext
+	} else {
+		e.txMu.Unlock()
+	}
 
 	if isExecStatement(sqlQuery) {
-		res, err := db.ExecContext(queryCtx, sqlQuery)
+		res, err := execFn(queryCtx, sqlQuery)
 		duration := float64(time.Since(start).Microseconds()) / 1000.0
 		if err != nil {
 			return &domain.QueryResult{
@@ -280,7 +400,7 @@ func (e *MySQLEngine) ExecuteQuery(ctx context.Context, sqlQuery string, opts do
 		}, nil
 	}
 
-	rows, err := db.QueryContext(queryCtx, sqlQuery)
+	rows, err := queryFn(queryCtx, sqlQuery)
 	if err != nil {
 		duration := float64(time.Since(start).Microseconds()) / 1000.0
 		return &domain.QueryResult{

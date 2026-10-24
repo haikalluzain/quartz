@@ -19,14 +19,16 @@ import (
 )
 
 type ConnectionManager struct {
-	mu            sync.RWMutex
-	engines       map[string]driver.Engine
-	configs       map[string]domain.ConnectionConfig
-	subLocksMu    sync.Mutex
-	subLocks      map[string]*sync.Mutex
-	keyring       *security.KeyringService
-	store         *storage.ConnectionStore
-	engineFactory func(domain.EngineType) (driver.Engine, error)
+	mu             sync.RWMutex
+	engines        map[string]driver.Engine
+	configs        map[string]domain.ConnectionConfig
+	subLocksMu     sync.Mutex
+	subLocks       map[string]*sync.Mutex
+	queryCancelsMu sync.Mutex
+	queryCancels   map[string]context.CancelFunc
+	keyring        *security.KeyringService
+	store          *storage.ConnectionStore
+	engineFactory  func(domain.EngineType) (driver.Engine, error)
 }
 
 func NewConnectionManager(keyring *security.KeyringService, store *storage.ConnectionStore) *ConnectionManager {
@@ -38,11 +40,12 @@ func NewConnectionManager(keyring *security.KeyringService, store *storage.Conne
 		}
 	}
 	return &ConnectionManager{
-		engines:  make(map[string]driver.Engine),
-		configs:  make(map[string]domain.ConnectionConfig),
-		subLocks: make(map[string]*sync.Mutex),
-		keyring:  keyring,
-		store:    store,
+		engines:      make(map[string]driver.Engine),
+		configs:      make(map[string]domain.ConnectionConfig),
+		subLocks:     make(map[string]*sync.Mutex),
+		queryCancels: make(map[string]context.CancelFunc),
+		keyring:      keyring,
+		store:        store,
 	}
 }
 
@@ -55,6 +58,45 @@ func (m *ConnectionManager) getSubLock(subID string) *sync.Mutex {
 		m.subLocks[subID] = lock
 	}
 	return lock
+}
+
+func (m *ConnectionManager) registerQueryCancel(connID string, cancel context.CancelFunc) func() {
+	m.queryCancelsMu.Lock()
+	if prev, exists := m.queryCancels[connID]; exists && prev != nil {
+		prev()
+	}
+	m.queryCancels[connID] = cancel
+	m.queryCancelsMu.Unlock()
+
+	return func() {
+		m.queryCancelsMu.Lock()
+		delete(m.queryCancels, connID)
+		m.queryCancelsMu.Unlock()
+	}
+}
+
+func (m *ConnectionManager) CancelQuery(parentConnID string, dbName string) error {
+	targetID := parentConnID
+	if dbName != "" {
+		m.mu.RLock()
+		parentCfg, parentExists := m.configs[parentConnID]
+		m.mu.RUnlock()
+		if !parentExists || parentCfg.Database != dbName {
+			targetID = fmt.Sprintf("%s:%s", parentConnID, dbName)
+		}
+	}
+
+	m.queryCancelsMu.Lock()
+	cancel, exists := m.queryCancels[targetID]
+	if !exists && targetID != parentConnID {
+		cancel, exists = m.queryCancels[parentConnID]
+	}
+	m.queryCancelsMu.Unlock()
+
+	if exists && cancel != nil {
+		cancel()
+	}
+	return nil
 }
 
 func (m *ConnectionManager) createEngine(engineType domain.EngineType) (driver.Engine, error) {
@@ -205,6 +247,15 @@ func (m *ConnectionManager) Disconnect(ctx context.Context, connID string) error
 			delete(m.subLocks, id)
 		}
 		m.subLocksMu.Unlock()
+
+		m.queryCancelsMu.Lock()
+		for _, id := range removedIDs {
+			if cancel, exists := m.queryCancels[id]; exists && cancel != nil {
+				cancel()
+			}
+			delete(m.queryCancels, id)
+		}
+		m.queryCancelsMu.Unlock()
 	}
 
 	if len(toClose) == 0 {
@@ -230,7 +281,14 @@ func (m *ConnectionManager) ExecuteQuery(ctx context.Context, connID string, sql
 		return nil, domain.ErrConnectionNotFound
 	}
 
-	return engine.ExecuteQuery(ctx, sqlQuery, opts)
+	execCtx, cancel := context.WithCancel(ctx)
+	unregister := m.registerQueryCancel(connID, cancel)
+	defer func() {
+		unregister()
+		cancel()
+	}()
+
+	return engine.ExecuteQuery(execCtx, sqlQuery, opts)
 }
 
 func (m *ConnectionManager) ExecuteBatch(ctx context.Context, connID string, statements []string, opts domain.ExecuteOptions) (*domain.BatchResult, error) {
@@ -242,7 +300,14 @@ func (m *ConnectionManager) ExecuteBatch(ctx context.Context, connID string, sta
 		return nil, domain.ErrConnectionNotFound
 	}
 
-	return engine.ExecuteBatch(ctx, statements, opts)
+	execCtx, cancel := context.WithCancel(ctx)
+	unregister := m.registerQueryCancel(connID, cancel)
+	defer func() {
+		unregister()
+		cancel()
+	}()
+
+	return engine.ExecuteBatch(execCtx, statements, opts)
 }
 
 func (m *ConnectionManager) ListDatabases(ctx context.Context, connID string) ([]domain.DatabaseInfo, error) {
@@ -436,6 +501,57 @@ func (m *ConnectionManager) ExecuteBatchForDatabase(ctx context.Context, parentC
 		return nil, err
 	}
 	return m.ExecuteBatch(ctx, connID, statements, opts)
+}
+
+func (m *ConnectionManager) SetTransactionModeForDatabase(ctx context.Context, parentConnID string, dbName string, mode string) error {
+	connID, err := m.EnsureDatabaseConnection(ctx, parentConnID, dbName)
+	if err != nil {
+		return err
+	}
+	m.mu.RLock()
+	engine, exists := m.engines[connID]
+	m.mu.RUnlock()
+	if !exists {
+		return domain.ErrConnectionNotFound
+	}
+	if txEngine, ok := engine.(driver.TransactionalEngine); ok {
+		return txEngine.SetTransactionMode(ctx, mode)
+	}
+	return nil
+}
+
+func (m *ConnectionManager) CommitTransactionForDatabase(ctx context.Context, parentConnID string, dbName string) error {
+	connID, err := m.EnsureDatabaseConnection(ctx, parentConnID, dbName)
+	if err != nil {
+		return err
+	}
+	m.mu.RLock()
+	engine, exists := m.engines[connID]
+	m.mu.RUnlock()
+	if !exists {
+		return domain.ErrConnectionNotFound
+	}
+	if txEngine, ok := engine.(driver.TransactionalEngine); ok {
+		return txEngine.CommitTransaction(ctx)
+	}
+	return nil
+}
+
+func (m *ConnectionManager) RollbackTransactionForDatabase(ctx context.Context, parentConnID string, dbName string) error {
+	connID, err := m.EnsureDatabaseConnection(ctx, parentConnID, dbName)
+	if err != nil {
+		return err
+	}
+	m.mu.RLock()
+	engine, exists := m.engines[connID]
+	m.mu.RUnlock()
+	if !exists {
+		return domain.ErrConnectionNotFound
+	}
+	if txEngine, ok := engine.(driver.TransactionalEngine); ok {
+		return txEngine.RollbackTransaction(ctx)
+	}
+	return nil
 }
 
 func (m *ConnectionManager) ListSavedConnections() ([]domain.ConnectionConfig, error) {

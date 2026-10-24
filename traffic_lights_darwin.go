@@ -6,6 +6,9 @@ package main
 #cgo CFLAGS: -x objective-c
 #cgo LDFLAGS: -framework Cocoa
 #import <Cocoa/Cocoa.h>
+#import <objc/runtime.h>
+
+static const void *kQuartzTrafficLightManagerKey = &kQuartzTrafficLightManagerKey;
 
 @interface QuartzTrafficLightManager : NSObject {
     BOOL _isApplying;
@@ -19,6 +22,11 @@ package main
 @end
 
 @implementation QuartzTrafficLightManager
+
+- (void)dealloc {
+    [[NSNotificationCenter defaultCenter] removeObserver:self];
+    [super dealloc];
+}
 
 - (void)applyPosition {
     if (!self.window || _isApplying) return;
@@ -65,40 +73,41 @@ package main
 
 @end
 
-static QuartzTrafficLightManager *g_manager = nil;
-
 void SetupTrafficLights(void* nsWindow, double left, double top, double height) {
     if (!nsWindow) return;
     NSWindow *window = (__bridge NSWindow*)nsWindow;
 
-    if (!g_manager) {
-        g_manager = [[QuartzTrafficLightManager alloc] init];
+    QuartzTrafficLightManager *manager = (QuartzTrafficLightManager *)objc_getAssociatedObject(window, kQuartzTrafficLightManagerKey);
+    if (!manager) {
+        manager = [[[QuartzTrafficLightManager alloc] init] autorelease];
+        objc_setAssociatedObject(window, kQuartzTrafficLightManagerKey, manager, OBJC_ASSOCIATION_RETAIN_NONATOMIC);
     }
-    g_manager.window = window;
-    g_manager.leftMargin = (CGFloat)left;
-    g_manager.topMargin = (CGFloat)top;
-    g_manager.titlebarHeight = (CGFloat)height;
+
+    manager.window = window;
+    manager.leftMargin = (CGFloat)left;
+    manager.topMargin = (CGFloat)top;
+    manager.titlebarHeight = (CGFloat)height;
 
     NSButton *close = [window standardWindowButton:NSWindowCloseButton];
     if (close && close.superview && close.superview.superview) {
         NSView *containerView = close.superview.superview;
         [containerView setPostsFrameChangedNotifications:YES];
-        [[NSNotificationCenter defaultCenter] removeObserver:g_manager];
-        [[NSNotificationCenter defaultCenter] addObserver:g_manager
+        [[NSNotificationCenter defaultCenter] removeObserver:manager];
+        [[NSNotificationCenter defaultCenter] addObserver:manager
                                                  selector:@selector(handleNotification:)
                                                      name:NSWindowDidResizeNotification
                                                    object:window];
-        [[NSNotificationCenter defaultCenter] addObserver:g_manager
+        [[NSNotificationCenter defaultCenter] addObserver:manager
                                                  selector:@selector(handleNotification:)
                                                      name:NSWindowDidDeminiaturizeNotification
                                                    object:window];
-        [[NSNotificationCenter defaultCenter] addObserver:g_manager
+        [[NSNotificationCenter defaultCenter] addObserver:manager
                                                  selector:@selector(handleNotification:)
                                                      name:NSViewFrameDidChangeNotification
                                                    object:containerView];
     }
 
-    [g_manager applyPosition];
+    [manager applyPosition];
 }
 */
 import "C"

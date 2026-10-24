@@ -206,8 +206,71 @@ func TestConnectionManager_EnsureDatabaseConnection_ConcurrentSinglePool(t *test
 	}
 }
 
+func TestConnectionManager_CancelQueryAndTransactions(t *testing.T) {
+	keyring := security.NewKeyringService()
+	mgr := NewConnectionManager(keyring, nil)
+
+	parentID := "parent-tx"
+	var lastTxMode string
+	var committed, rolledBack bool
+	started := make(chan struct{})
+
+	eng := &mockEngine{
+		onQuery: func(ctx context.Context) error {
+			close(started)
+			<-ctx.Done()
+			return ctx.Err()
+		},
+		onSetTxMode: func(mode string) { lastTxMode = mode },
+		onCommit:    func() { committed = true },
+		onRollback:  func() { rolledBack = true },
+	}
+
+	mgr.configs[parentID] = domain.ConnectionConfig{ID: parentID, Database: "postgres"}
+	mgr.engines[parentID] = eng
+
+	// Verify transaction delegation
+	if err := mgr.SetTransactionModeForDatabase(context.Background(), parentID, "postgres", "serializable"); err != nil {
+		t.Fatalf("unexpected SetTransactionMode error: %v", err)
+	}
+	if lastTxMode != "serializable" {
+		t.Fatalf("expected txMode 'serializable', got %q", lastTxMode)
+	}
+	if err := mgr.CommitTransactionForDatabase(context.Background(), parentID, "postgres"); err != nil || !committed {
+		t.Fatalf("expected CommitTransaction to be invoked")
+	}
+	if err := mgr.RollbackTransactionForDatabase(context.Background(), parentID, "postgres"); err != nil || !rolledBack {
+		t.Fatalf("expected RollbackTransaction to be invoked")
+	}
+
+	// Verify CancelQuery cancels in-flight ExecuteQuery context
+	done := make(chan error, 1)
+	go func() {
+		_, err := mgr.ExecuteQueryForDatabase(context.Background(), parentID, "postgres", "SELECT pg_sleep(10);", domain.ExecuteOptions{})
+		done <- err
+	}()
+
+	<-started
+	if err := mgr.CancelQuery(parentID, "postgres"); err != nil {
+		t.Fatalf("unexpected CancelQuery error: %v", err)
+	}
+
+	select {
+	case err := <-done:
+		if err != context.Canceled {
+			t.Fatalf("expected context.Canceled from cancelled query, got %v", err)
+		}
+	case <-time.After(2 * time.Second):
+		t.Fatal("timed out waiting for query cancellation")
+	}
+}
+
 type mockEngine struct {
-	onConnect func()
+	onConnect   func()
+	onQuery     func(ctx context.Context) error
+	onSetTxMode func(mode string)
+	onCommit    func()
+	onRollback  func()
 }
 
 func (m *mockEngine) Connect(ctx context.Context, cfg domain.ConnectionConfig) error {
@@ -220,6 +283,11 @@ func (m *mockEngine) Ping(ctx context.Context) error       { return nil }
 func (m *mockEngine) Disconnect(ctx context.Context) error { return nil }
 func (m *mockEngine) Close() error                         { return nil }
 func (m *mockEngine) ExecuteQuery(ctx context.Context, query string, opts domain.ExecuteOptions) (*domain.QueryResult, error) {
+	if m.onQuery != nil {
+		if err := m.onQuery(ctx); err != nil {
+			return &domain.QueryResult{ExecutionError: err.Error()}, err
+		}
+	}
 	return &domain.QueryResult{}, nil
 }
 func (m *mockEngine) ExecuteBatch(ctx context.Context, statements []string, opts domain.ExecuteOptions) (*domain.BatchResult, error) {
@@ -239,4 +307,22 @@ func (m *mockEngine) GetTableDetails(ctx context.Context, schema string, table s
 }
 func (m *mockEngine) GetSchemaCatalog(ctx context.Context, schema string) (map[string]map[string][]string, error) {
 	return make(map[string]map[string][]string), nil
+}
+func (m *mockEngine) SetTransactionMode(ctx context.Context, mode string) error {
+	if m.onSetTxMode != nil {
+		m.onSetTxMode(mode)
+	}
+	return nil
+}
+func (m *mockEngine) CommitTransaction(ctx context.Context) error {
+	if m.onCommit != nil {
+		m.onCommit()
+	}
+	return nil
+}
+func (m *mockEngine) RollbackTransaction(ctx context.Context) error {
+	if m.onRollback != nil {
+		m.onRollback()
+	}
+	return nil
 }
