@@ -29,6 +29,7 @@ import { SqlEditor } from "./SqlEditor"
 import { renderHighlightedSql } from "../utils/sqlHighlighter"
 import { getDatabaseBrandIcon } from "./icons/DatabaseIcons"
 import { TargetSqlResult } from "../utils/sqlStatementParser"
+import { exportToCsv } from "../utils/csvExport"
 
 export const DatabaseSchemaIcon: React.FC<{ className?: string }> = ({
   className = "w-3.5 h-3.5",
@@ -93,6 +94,7 @@ const MYSQL_PRESETS = [
 
 export type TxIsolationMode =
   | "auto"
+  | "default"
   | "read_committed"
   | "repeatable_read"
   | "serializable"
@@ -101,6 +103,7 @@ interface SqlWorkspaceProps {
   query: string
   setQuery: (q: string) => void
   onExecute: (queryOverride?: string) => void
+  onCancel?: () => void
   isExecuting: boolean
   queryResult: QueryResult | null
   queryError: string | null
@@ -110,8 +113,9 @@ interface SqlWorkspaceProps {
   activeDatabase?: string
   activeSchema?: string
   engine?: string
-  onCommit?: () => void
-  onRollback?: () => void
+  onTxModeChange?: (mode: TxIsolationMode) => void
+  onCommit?: () => Promise<void> | void
+  onRollback?: () => Promise<void> | void
   // 2 Target Context Dropdowns: Connection and Database (with nested Schema)
   dataSourceName?: string
   dataSources?: { id: string; name: string; engine: string }[]
@@ -130,6 +134,7 @@ export const SqlWorkspace: React.FC<SqlWorkspaceProps> = ({
   query,
   setQuery,
   onExecute,
+  onCancel,
   isExecuting,
   queryResult,
   queryError,
@@ -139,6 +144,7 @@ export const SqlWorkspace: React.FC<SqlWorkspaceProps> = ({
   activeDatabase,
   activeSchema,
   engine,
+  onTxModeChange,
   onCommit,
   onRollback,
   dataSourceName,
@@ -260,31 +266,15 @@ export const SqlWorkspace: React.FC<SqlWorkspaceProps> = ({
   // Export results as CSV
   const handleExportCsv = () => {
     if (!queryResult || !queryResult.columns || !queryResult.rows) return
-    const header = queryResult.columns.map((c) => `"${c.name}"`).join(",")
-    const body = queryResult.rows
-      .filter((row): row is any[] => Array.isArray(row))
-      .map((row) =>
-        row
-          .map((cell) => {
-            if (cell === null || cell === undefined) return '""'
-            return `"${String(cell).replace(/"/g, '""')}"`
-          })
-          .join(","),
-      )
-      .join("\n")
-    const blob = new Blob([header + "\n" + body], {
-      type: "text/csv;charset=utf-8;",
-    })
-    const url = URL.createObjectURL(blob)
-    const link = document.createElement("a")
-    link.setAttribute("href", url)
-    link.setAttribute(
-      "download",
-      `query_result_${new Date().toISOString().slice(0, 19)}.csv`,
+    const headers = queryResult.columns.map((c) => c.name)
+    const validRows = queryResult.rows.filter((row): row is any[] =>
+      Array.isArray(row),
     )
-    document.body.appendChild(link)
-    link.click()
-    document.body.removeChild(link)
+    exportToCsv(
+      `query_result_${new Date().toISOString().slice(0, 19)}.csv`,
+      headers,
+      validRows,
+    )
   }
 
   // Filter rows based on quick search
@@ -323,18 +313,24 @@ export const SqlWorkspace: React.FC<SqlWorkspaceProps> = ({
     return "Database.<schema>"
   }, [isMySQL, isRedis, activeDatabase, activeSchema])
 
+  const selectTxMode = (nextMode: TxIsolationMode) => {
+    setTxMode(nextMode)
+    onTxModeChange?.(nextMode)
+    setIsTxMenuOpen(false)
+  }
+
   // Commit / Rollback handlers
-  const handleTxCommit = () => {
+  const handleTxCommit = async () => {
     if (onCommit) {
-      onCommit()
+      await onCommit()
     }
     setTxStatusMsg("Committed")
     setTimeout(() => setTxStatusMsg(null), 2500)
   }
 
-  const handleTxRollback = () => {
+  const handleTxRollback = async () => {
     if (onRollback) {
-      onRollback()
+      await onRollback()
     }
     setTxStatusMsg("Rolled back")
     setTimeout(() => setTxStatusMsg(null), 2500)
@@ -488,7 +484,17 @@ export const SqlWorkspace: React.FC<SqlWorkspaceProps> = ({
           </button>
 
           <button
-            className="w-6 h-6 text-muted hover:text-status-danger hover:bg-elevated rounded transition-colors cursor-pointer flex items-center justify-center shrink-0"
+            onClick={() => {
+              if (isExecuting && onCancel) {
+                onCancel()
+              }
+            }}
+            disabled={!isExecuting}
+            className={`w-6 h-6 rounded transition-colors flex items-center justify-center shrink-0 ${
+              isExecuting
+                ? "text-status-danger hover:bg-elevated cursor-pointer"
+                : "text-muted/40 cursor-not-allowed"
+            }`}
             title="Cancel Execution"
           >
             <Square className="w-2.5 h-2.5 fill-current" />
@@ -513,10 +519,7 @@ export const SqlWorkspace: React.FC<SqlWorkspaceProps> = ({
                   Transaction Mode
                 </div>
                 <button
-                  onClick={() => {
-                    setTxMode("auto")
-                    setIsTxMenuOpen(false)
-                  }}
+                  onClick={() => selectTxMode("auto")}
                   className={`w-full text-left px-3 py-1.5 flex items-center justify-between hover:bg-hover transition cursor-pointer ${
                     txMode === "auto"
                       ? "text-accent font-medium"
@@ -529,10 +532,9 @@ export const SqlWorkspace: React.FC<SqlWorkspaceProps> = ({
                   )}
                 </button>
                 <button
-                  onClick={() => {
-                    if (txMode === "auto") setTxMode("read_committed")
-                    setIsTxMenuOpen(false)
-                  }}
+                  onClick={() =>
+                    selectTxMode(txMode === "auto" ? "default" : txMode)
+                  }
                   className={`w-full text-left px-3 py-1.5 flex items-center justify-between hover:bg-hover transition cursor-pointer ${
                     txMode !== "auto"
                       ? "text-accent font-medium"
@@ -551,26 +553,20 @@ export const SqlWorkspace: React.FC<SqlWorkspaceProps> = ({
                   Transaction Isolation
                 </div>
                 <button
-                  onClick={() => {
-                    setTxMode("read_committed")
-                    setIsTxMenuOpen(false)
-                  }}
+                  onClick={() => selectTxMode("default")}
                   className={`w-full text-left px-3 py-1.5 flex items-center justify-between hover:bg-hover transition cursor-pointer ${
-                    txMode === "read_committed"
+                    txMode === "default"
                       ? "text-accent font-medium"
                       : "text-primary"
                   }`}
                 >
                   <span>Database Default</span>
-                  {txMode === "read_committed" && (
+                  {txMode === "default" && (
                     <Check className="w-3.5 h-3.5 text-accent" />
                   )}
                 </button>
                 <button
-                  onClick={() => {
-                    setTxMode("read_committed")
-                    setIsTxMenuOpen(false)
-                  }}
+                  onClick={() => selectTxMode("read_committed")}
                   className={`w-full text-left px-3 py-1.5 flex items-center justify-between hover:bg-hover transition cursor-pointer ${
                     txMode === "read_committed"
                       ? "text-accent font-medium"
@@ -583,10 +579,7 @@ export const SqlWorkspace: React.FC<SqlWorkspaceProps> = ({
                   )}
                 </button>
                 <button
-                  onClick={() => {
-                    setTxMode("repeatable_read")
-                    setIsTxMenuOpen(false)
-                  }}
+                  onClick={() => selectTxMode("repeatable_read")}
                   className={`w-full text-left px-3 py-1.5 flex items-center justify-between hover:bg-hover transition cursor-pointer ${
                     txMode === "repeatable_read"
                       ? "text-accent font-medium"
@@ -599,10 +592,7 @@ export const SqlWorkspace: React.FC<SqlWorkspaceProps> = ({
                   )}
                 </button>
                 <button
-                  onClick={() => {
-                    setTxMode("serializable")
-                    setIsTxMenuOpen(false)
-                  }}
+                  onClick={() => selectTxMode("serializable")}
                   className={`w-full text-left px-3 py-1.5 flex items-center justify-between hover:bg-hover transition cursor-pointer ${
                     txMode === "serializable"
                       ? "text-accent font-medium"

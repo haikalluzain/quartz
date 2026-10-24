@@ -798,8 +798,15 @@ export const Sidebar: React.FC<SidebarProps> = ({
                                         db.name === source.config.database))))
                               const details =
                                 tableDetailsCache[
+                                  `${source.id}:${db.name}:${schemaName}.${tbl.name}`
+                                ] ||
+                                tableDetailsCache[
+                                  `${source.id}:${db.name}:${db.name}.${tbl.name}`
+                                ] ||
+                                tableDetailsCache[
                                   `${schemaName}.${tbl.name}`
-                                ] || tableDetailsCache[`${db.name}.${tbl.name}`]
+                                ] ||
+                                tableDetailsCache[`${db.name}.${tbl.name}`]
 
                               return (
                                 <div key={tbl.name} className="space-y-0.5">

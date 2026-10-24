@@ -295,7 +295,7 @@ export default function App() {
       tableName: string,
       forceRefresh = false,
     ) => {
-      const key = `${schemaName}.${tableName}`
+      const key = `${sourceId}:${dbName}:${schemaName}.${tableName}`
       if (!forceRefresh && tableDetailsCache[key]) return tableDetailsCache[key]
 
       setIsLoadingTableDetails(true)
@@ -701,65 +701,6 @@ export default function App() {
       setSelectedSchemas((prev) => ({ ...prev, [connId]: primaryScName }))
       setSelectedSchema(primaryScName)
     }
-
-    // Background full caching: introspect and cache all remaining databases and their tables
-    ;(async () => {
-      const otherDbs = dbList.filter((d) => d.name !== primaryDb)
-      for (const db of otherDbs) {
-        try {
-          const schemas = await DatabaseService.ListSchemasForDatabase(
-            connId,
-            db.name,
-          ).catch(() => [])
-          if (!schemas || schemas.length === 0) continue
-
-          const dbTablesMap: Record<string, TableInfo[]> = {}
-          await Promise.all(
-            schemas.map(async (sc) => {
-              try {
-                const tbls = await DatabaseService.ListTablesForDatabase(
-                  connId,
-                  db.name,
-                  sc.name,
-                )
-                dbTablesMap[sc.name] = tbls || []
-              } catch {
-                dbTablesMap[sc.name] = []
-              }
-            }),
-          )
-
-          setConnectedSources((prev) => {
-            const s = prev[connId]
-            if (!s) return prev
-            return {
-              ...prev,
-              [connId]: {
-                ...s,
-                schemasByDb: {
-                  ...s.schemasByDb,
-                  [db.name]: schemas,
-                },
-                tablesByDbAndSchema: {
-                  ...s.tablesByDbAndSchema,
-                  [db.name]: dbTablesMap,
-                },
-              },
-            }
-          })
-
-          saveCachedSourceTree(connId, {
-            schemasByDb: { [db.name]: schemas },
-            tablesByDbAndSchema: { [db.name]: dbTablesMap },
-          })
-        } catch (err) {
-          console.warn(
-            `Background full caching skipped database ${db.name}:`,
-            err,
-          )
-        }
-      }
-    })()
 
     // Update expandedNodes in localStorage so primaryDb and its schema are expanded
     try {
@@ -1470,6 +1411,86 @@ export default function App() {
       limit,
     ],
   )
+
+  const resolveActiveSourceAndDb = useCallback(() => {
+    const targetTab =
+      tabs.find((t) => t.id === activeTabId) ||
+      (tabs.length > 0 ? tabs[0] : null)
+    const sourceId = targetTab?.sourceId || activeConnectionId
+    if (!sourceId) return null
+    const src = connectedSources[sourceId]
+    const targetDb =
+      targetTab?.database ||
+      selectedDatabases[sourceId] ||
+      src?.config?.database ||
+      ""
+    return { sourceId, targetDb }
+  }, [tabs, activeTabId, activeConnectionId, connectedSources, selectedDatabases])
+
+  const handleCancelQuery = useCallback(async () => {
+    const ctx = resolveActiveSourceAndDb()
+    if (!ctx) return
+    try {
+      await DatabaseService.CancelQuery(ctx.sourceId, ctx.targetDb)
+    } catch {
+      // ignore cancellation transport errors
+    } finally {
+      setIsExecuting(false)
+    }
+  }, [resolveActiveSourceAndDb])
+
+  const handleTxModeChange = useCallback(
+    async (mode: string) => {
+      const ctx = resolveActiveSourceAndDb()
+      if (!ctx) return
+      try {
+        await DatabaseService.SetTransactionModeForDatabase(
+          ctx.sourceId,
+          ctx.targetDb,
+          mode,
+        )
+      } catch {
+        // ignore if unsupported engine
+      }
+    },
+    [resolveActiveSourceAndDb],
+  )
+
+  const handleCommitTransaction = useCallback(async () => {
+    const ctx = resolveActiveSourceAndDb()
+    if (!ctx) return
+    try {
+      await DatabaseService.CommitTransactionForDatabase(
+        ctx.sourceId,
+        ctx.targetDb,
+      )
+    } catch (err: any) {
+      if (activeTabId) {
+        setTabErrors((prev) => ({
+          ...prev,
+          [activeTabId]: err?.message || String(err),
+        }))
+      }
+    }
+  }, [resolveActiveSourceAndDb, activeTabId])
+
+  const handleRollbackTransaction = useCallback(async () => {
+    const ctx = resolveActiveSourceAndDb()
+    if (!ctx) return
+    try {
+      await DatabaseService.RollbackTransactionForDatabase(
+        ctx.sourceId,
+        ctx.targetDb,
+      )
+    } catch (err: any) {
+      if (activeTabId) {
+        setTabErrors((prev) => ({
+          ...prev,
+          [activeTabId]: err?.message || String(err),
+        }))
+      }
+    }
+  }, [resolveActiveSourceAndDb, activeTabId])
 
   // Default Table Click -> Show Data List in Compact Mode
   const handleQueryTable = (
@@ -2289,14 +2310,6 @@ export default function App() {
 
   const activeTab =
     tabs.find((t) => t.id === activeTabId) || (tabs.length > 0 ? tabs[0] : null)
-  const activeTableKey =
-    activeTab && activeTab.tableName
-      ? `${activeTab.schemaName || selectedSchema}.${activeTab.tableName}`
-      : ""
-  const activeTableDetails = activeTableKey
-    ? tableDetailsCache[activeTableKey] || null
-    : null
-
   const activeSourceId = activeTab?.sourceId || activeConnectionId || ""
   const activeSource = connectedSources[activeSourceId]
   const currentTabQuery = activeTab
@@ -2308,6 +2321,17 @@ export default function App() {
   // Active Context for DataGrip Dropdowns
   const currentTabDb =
     activeTab?.database || getSelectedDbForSource(activeSourceId)
+  const activeTableKey =
+    activeTab && activeTab.tableName
+      ? `${activeSourceId}:${currentTabDb}:${activeTab.schemaName || selectedSchema}.${activeTab.tableName}`
+      : ""
+  const activeTableDetails = activeTableKey
+    ? tableDetailsCache[activeTableKey] ||
+      tableDetailsCache[
+        `${activeTab?.schemaName || selectedSchema}.${activeTab?.tableName}`
+      ] ||
+      null
+    : null
   const isMySQLSource = activeSource?.config?.engine === EngineType.EngineMySQL
   const currentTabSchema = isMySQLSource
     ? currentTabDb
@@ -2511,6 +2535,7 @@ export default function App() {
                 onExecute={(sqlToRun?: string) =>
                   handleExecuteQuery(undefined, sqlToRun)
                 }
+                onCancel={handleCancelQuery}
                 isExecuting={isExecuting}
                 queryResult={currentTabResult}
                 queryError={currentTabError}
@@ -2520,8 +2545,9 @@ export default function App() {
                 activeDatabase={currentTabDb}
                 activeSchema={currentTabSchema}
                 engine={activeSource?.config?.engine}
-                onCommit={() => handleExecuteQuery(undefined, "COMMIT;")}
-                onRollback={() => handleExecuteQuery(undefined, "ROLLBACK;")}
+                onTxModeChange={handleTxModeChange}
+                onCommit={handleCommitTransaction}
+                onRollback={handleRollbackTransaction}
                 databases={activeSourceDatabases}
                 schemas={activeSourceSchemas}
                 schemasByDb={activeSource?.schemasByDb || {}}

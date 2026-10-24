@@ -9,6 +9,14 @@ import { Call as $Call, CancellablePromise as $CancellablePromise } from "@wails
 // @ts-ignore: Unused imports
 import * as domain$0 from "../../domain/models.js";
 
+export function CancelQuery(parentConnID: string, dbName: string): $CancellablePromise<void> {
+    return $Call.ByID(1136906035, parentConnID, dbName);
+}
+
+export function CommitTransactionForDatabase(parentConnID: string, dbName: string): $CancellablePromise<void> {
+    return $Call.ByID(1116449344, parentConnID, dbName);
+}
+
 export function Connect(cfg: domain$0.ConnectionConfig): $CancellablePromise<string> {
     return $Call.ByID(2385319847, cfg);
 }
@@ -77,8 +85,16 @@ export function ListTablesForDatabase(parentConnID: string, dbName: string, sche
     return $Call.ByID(2034312244, parentConnID, dbName, schema);
 }
 
+export function RollbackTransactionForDatabase(parentConnID: string, dbName: string): $CancellablePromise<void> {
+    return $Call.ByID(2516754865, parentConnID, dbName);
+}
+
 export function SaveConnection(cfg: domain$0.ConnectionConfig): $CancellablePromise<domain$0.ConnectionConfig | null> {
     return $Call.ByID(2584875114, cfg);
+}
+
+export function SetTransactionModeForDatabase(parentConnID: string, dbName: string, mode: string): $CancellablePromise<void> {
+    return $Call.ByID(3860116738, parentConnID, dbName, mode);
 }
 
 export function TestConnection(cfg: domain$0.ConnectionConfig): $CancellablePromise<domain$0.TestConnectionResult | null> {

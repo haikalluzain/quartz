@@ -110,7 +110,7 @@ export function useTableAlterations(options: UseTableAlterationsOptions) {
 
     // Refresh details cache for this table
     if (activeTab.schemaName && activeTab.tableName) {
-      const key = `${activeTab.schemaName}.${activeTab.tableName}`
+      const key = `${sourceId}:${targetDb}:${activeTab.schemaName}.${activeTab.tableName}`
       const fresh = await DatabaseService.GetTableDetailsForDatabase(
         sourceId,
         targetDb,
@@ -143,8 +143,8 @@ export function useTableAlterations(options: UseTableAlterationsOptions) {
       1000,
     )
 
-    const oldKey = `${activeTab.schemaName}.${activeTab.tableName}`
-    const newKey = `${activeTab.schemaName}.${newTableName}`
+    const oldKey = `${sourceId}:${targetDb}:${activeTab.schemaName}.${activeTab.tableName}`
+    const newKey = `${sourceId}:${targetDb}:${activeTab.schemaName}.${newTableName}`
 
     const fresh = await DatabaseService.GetTableDetailsForDatabase(
       sourceId,

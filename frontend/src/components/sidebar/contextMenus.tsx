@@ -427,6 +427,10 @@ export function buildRedisKeyContextMenu(
       icon: <FileCode className="w-3.5 h-3.5" />,
       onClick: () => {
         const cached =
+          tableDetailsCache[`${sourceId}:${dbName}:${dbName}.${table.name}`] ||
+          tableDetailsCache[
+            `${sourceId}:${dbName}:${schemaName}.${table.name}`
+          ] ||
           tableDetailsCache[`${dbName}.${table.name}`] ||
           tableDetailsCache[`${schemaName}.${table.name}`]
         const val = cached?.ddl || table.name
@@ -500,6 +504,11 @@ export function buildTableContextMenu(
     ? `\`${schemaName}\`.\`${table.name}\``
     : `"${schemaName}"."${table.name}"`
 
+  const resolveCachedTableDetails = () =>
+    tableDetailsCache[`${sourceId}:${dbName}:${schemaName}.${table.name}`] ||
+    tableDetailsCache[`${sourceId}:${dbName}:${dbName}.${table.name}`] ||
+    tableDetailsCache[`${schemaName}.${table.name}`]
+
   return [
     {
       label: "Select First 1,000 Rows",
@@ -556,7 +565,7 @@ export function buildTableContextMenu(
         {
           label: "Generate INSERT Statement",
           onClick: () => {
-            const cached = tableDetailsCache[`${schemaName}.${table.name}`]
+            const cached = resolveCachedTableDetails()
             const cols =
               cached?.columns
                 ?.map((c) => (isMySQL ? `\`${c.name}\`` : `"${c.name}"`))
@@ -578,7 +587,7 @@ export function buildTableContextMenu(
         {
           label: "Copy Table DDL to Clipboard",
           onClick: () => {
-            const cached = tableDetailsCache[`${schemaName}.${table.name}`]
+            const cached = resolveCachedTableDetails()
             if (cached?.ddl) {
               void copyToClipboard(cached.ddl)
             } else {
