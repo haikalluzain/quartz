@@ -24,6 +24,7 @@ import {
   Copy,
   Check,
   Loader2,
+  Search,
 } from "lucide-react"
 import {
   classifyColumnEditor,
@@ -1746,6 +1747,16 @@ export const TableView: React.FC<TableViewProps> = ({
                 )}
               </div>
 
+              {/* Search / Find in Redis Value */}
+              <button
+                type="button"
+                onClick={() => redisEditorHandleRef.current?.openSearch()}
+                className="p-1.5 text-muted hover:text-primary hover:bg-elevated rounded transition cursor-pointer flex items-center justify-center shrink-0"
+                title="Find in value (⌘F)"
+              >
+                <Search className="w-3.5 h-3.5" />
+              </button>
+
               {/* Icon-only Copy Button */}
               <button
                 type="button"
@@ -1789,14 +1800,14 @@ export const TableView: React.FC<TableViewProps> = ({
               )}
               <div className="flex-1 relative min-h-0 flex flex-col">
                 {/* In-Editor Redis Action Controls (Top-Right Corner) */}
-                <div className="absolute top-2.5 right-4 z-30 select-none">
+                <div className="absolute top-2.5 right-4 z-30 select-none flex items-center justify-end h-6">
                   {isEditingRedis ? (
-                    <div className="flex items-center gap-2.5">
+                    <div className="flex items-center gap-2.5 h-full">
                       <button
                         type="button"
                         onClick={handleCancelEditing}
                         disabled={isSavingRedis}
-                        className="text-xs font-medium text-muted hover:text-primary transition cursor-pointer disabled:opacity-50"
+                        className="h-6 flex items-center text-xs font-medium text-muted hover:text-primary transition cursor-pointer disabled:opacity-50"
                       >
                         Cancel
                       </button>
@@ -1804,7 +1815,7 @@ export const TableView: React.FC<TableViewProps> = ({
                         type="button"
                         onClick={() => void handleSaveRedisContent()}
                         disabled={isSavingRedis || (!isRedisDirty && !redisSaveSuccess)}
-                        className={`text-xs font-semibold transition cursor-pointer flex items-center gap-1.5 ${
+                        className={`h-6 flex items-center gap-1.5 text-xs font-semibold transition cursor-pointer ${
                           redisSaveSuccess
                             ? "text-status-success"
                             : isRedisDirty
@@ -1817,14 +1828,14 @@ export const TableView: React.FC<TableViewProps> = ({
                         ) : redisSaveSuccess ? (
                           <Check className="w-3 h-3 text-status-success" />
                         ) : null}
-                        {redisSaveSuccess ? "Saved" : "Save"}
+                        <span>{redisSaveSuccess ? "Saved" : "Save"}</span>
                       </button>
                     </div>
                   ) : keyTypeDisplay === "STRING" ? (
                     <button
                       type="button"
                       onClick={handleStartEditing}
-                      className="text-xs font-medium text-primary hover:text-accent transition cursor-pointer select-none"
+                      className="h-6 flex items-center text-xs font-medium text-primary hover:text-accent transition cursor-pointer select-none"
                     >
                       Edit
                     </button>

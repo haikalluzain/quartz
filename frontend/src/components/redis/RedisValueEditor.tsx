@@ -35,11 +35,18 @@ import {
   computeReadOnlyTooltipCoordinates,
   isTypingOrMutationKey,
 } from "../../utils/redisCommands"
+import {
+  editorSearchExtensions,
+  openEditorSearch,
+  closeEditorSearch,
+} from "../../utils/editorSearch"
 
 export interface RedisValueEditorHandle {
   getValue: () => string
   setValue: (val: string) => void
   focus: () => void
+  openSearch: (withReplace?: boolean) => void
+  closeSearch: () => void
 }
 
 export interface RedisValueEditorProps {
@@ -233,6 +240,7 @@ export const RedisValueEditor = forwardRef<
 
   const langCompartment = useRef(new Compartment())
   const readOnlyCompartment = useRef(new Compartment())
+  const searchCompartment = useRef(new Compartment())
 
   // Expose imperative handle to parent
   useImperativeHandle(ref, () => ({
@@ -252,6 +260,16 @@ export const RedisValueEditor = forwardRef<
     },
     focus: () => {
       editorViewRef.current?.focus()
+    },
+    openSearch: (withReplace = false) => {
+      if (editorViewRef.current) {
+        openEditorSearch(editorViewRef.current, withReplace)
+      }
+    },
+    closeSearch: () => {
+      if (editorViewRef.current) {
+        closeEditorSearch(editorViewRef.current)
+      }
     },
   }))
 
@@ -323,6 +341,9 @@ export const RedisValueEditor = forwardRef<
                 EditorView.editorAttributes.of({ class: "cm-readonly-mode" }),
               ]
             : [EditorState.readOnly.of(false), ...activeLineExtensions()],
+        ),
+        searchCompartment.current.of(
+          editorSearchExtensions({ isReadOnly: readOnly, offsetForRedisActions: true }),
         ),
         saveKeymap,
         keymap.of([...closeBracketsKeymap, ...defaultKeymap, ...historyKeymap]),
@@ -419,14 +440,19 @@ export const RedisValueEditor = forwardRef<
     if (!view) return
 
     view.dispatch({
-      effects: readOnlyCompartment.current.reconfigure(
-        readOnly
-          ? [
-              EditorState.readOnly.of(true),
-              EditorView.editorAttributes.of({ class: "cm-readonly-mode" }),
-            ]
-          : [EditorState.readOnly.of(false), ...activeLineExtensions()],
-      ),
+      effects: [
+        readOnlyCompartment.current.reconfigure(
+          readOnly
+            ? [
+                EditorState.readOnly.of(true),
+                EditorView.editorAttributes.of({ class: "cm-readonly-mode" }),
+              ]
+            : [EditorState.readOnly.of(false), ...activeLineExtensions()],
+        ),
+        searchCompartment.current.reconfigure(
+          editorSearchExtensions({ isReadOnly: readOnly, offsetForRedisActions: true }),
+        ),
+      ],
     })
 
     if (!readOnly) {

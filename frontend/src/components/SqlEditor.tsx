@@ -22,6 +22,11 @@ import {
 } from '../utils/sqlStatementParser';
 import { createContextAwareCompletionSource } from '../utils/sqlContextScanner';
 import { activeLineExtensions } from '../utils/editorActiveLine';
+import {
+  editorSearchExtensions,
+  openEditorSearch,
+  closeEditorSearch,
+} from '../utils/editorSearch';
 
 // Extract default active line extensions from basicSetup so our focus-gated,
 // multi-line-suppressed active line extensions take precedence without duplication.
@@ -298,6 +303,14 @@ const quartzHighlightStyle = HighlightStyle.define([
   { tag: tags.definition(tags.variableName), color: '#FAF9F5' },
 ]);
 
+export interface SqlEditorHandle {
+  getValue: () => string;
+  setValue: (val: string) => void;
+  focus: () => void;
+  openSearch: (withReplace?: boolean) => void;
+  closeSearch: () => void;
+}
+
 export interface SqlEditorProps {
   value: string;
   onChange?: (val: string) => void;
@@ -313,7 +326,7 @@ export interface SqlEditorProps {
   showRunGutter?: boolean;
 }
 
-export const SqlEditor: React.FC<SqlEditorProps> = ({
+export const SqlEditor = React.forwardRef<SqlEditorHandle, SqlEditorProps>(({
   value,
   onChange,
   onExecute,
@@ -326,7 +339,7 @@ export const SqlEditor: React.FC<SqlEditorProps> = ({
   readOnly = false,
   className = '',
   showRunGutter = false,
-}) => {
+}, ref) => {
   const containerRef = useRef<HTMLDivElement>(null);
   const editorViewRef = useRef<EditorView | null>(null);
 
@@ -334,7 +347,36 @@ export const SqlEditor: React.FC<SqlEditorProps> = ({
   const langCompartment = useRef(new Compartment());
   const readOnlyCompartment = useRef(new Compartment());
   const runGutterCompartment = useRef(new Compartment());
+  const searchCompartment = useRef(new Compartment());
   const runGutterExtensionsRef = useRef<any[]>([]);
+
+  React.useImperativeHandle(
+    ref,
+    () => ({
+      getValue: () =>
+        editorViewRef.current ? editorViewRef.current.state.doc.toString() : value,
+      setValue: (val: string) => {
+        if (editorViewRef.current) {
+          const curDoc = editorViewRef.current.state.doc.toString();
+          editorViewRef.current.dispatch({
+            changes: { from: 0, to: curDoc.length, insert: val },
+          });
+        }
+      },
+      focus: () => editorViewRef.current?.focus(),
+      openSearch: (withReplace = false) => {
+        if (editorViewRef.current) {
+          openEditorSearch(editorViewRef.current, withReplace);
+        }
+      },
+      closeSearch: () => {
+        if (editorViewRef.current) {
+          closeEditorSearch(editorViewRef.current);
+        }
+      },
+    }),
+    [value]
+  );
 
   const showRunGutterRef = useRef(showRunGutter);
   showRunGutterRef.current = showRunGutter;
@@ -586,6 +628,7 @@ export const SqlEditor: React.FC<SqlEditorProps> = ({
             : [EditorState.readOnly.of(false), EditorView.editable.of(true), ...activeLineExtensions()]
         ),
         executeKeymap,
+        searchCompartment.current.of(editorSearchExtensions({ isReadOnly: readOnly })),
         updateListener,
         cmPlaceholder(placeholder),
       ],
@@ -633,15 +676,20 @@ export const SqlEditor: React.FC<SqlEditorProps> = ({
     if (!view) return;
 
     view.dispatch({
-      effects: readOnlyCompartment.current.reconfigure(
-        readOnly
-          ? [
-              EditorState.readOnly.of(true),
-              EditorView.editable.of(false),
-              EditorView.editorAttributes.of({ class: 'cm-readonly-mode' }),
-            ]
-          : [EditorState.readOnly.of(false), EditorView.editable.of(true), ...activeLineExtensions()]
-      ),
+      effects: [
+        readOnlyCompartment.current.reconfigure(
+          readOnly
+            ? [
+                EditorState.readOnly.of(true),
+                EditorView.editable.of(false),
+                EditorView.editorAttributes.of({ class: 'cm-readonly-mode' }),
+              ]
+            : [EditorState.readOnly.of(false), EditorView.editable.of(true), ...activeLineExtensions()]
+        ),
+        searchCompartment.current.reconfigure(
+          editorSearchExtensions({ isReadOnly: readOnly })
+        ),
+      ],
     });
   }, [readOnly]);
 
@@ -658,4 +706,6 @@ export const SqlEditor: React.FC<SqlEditorProps> = ({
   }, [showRunGutter, readOnly]);
 
   return <div ref={containerRef} className={`w-full h-full overflow-hidden ${className}`} />;
-};
+});
+
+SqlEditor.displayName = 'SqlEditor';

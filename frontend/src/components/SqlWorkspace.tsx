@@ -25,7 +25,7 @@ import {
   Database,
   Search,
 } from "lucide-react"
-import { SqlEditor } from "./SqlEditor"
+import { SqlEditor, SqlEditorHandle } from "./SqlEditor"
 import { renderHighlightedSql } from "../utils/sqlHighlighter"
 import { getDatabaseBrandIcon } from "./icons/DatabaseIcons"
 import { TargetSqlResult } from "../utils/sqlStatementParser"
@@ -439,6 +439,24 @@ export const SqlWorkspace: React.FC<SqlWorkspaceProps> = ({
   const showDataView =
     isTableDataMode || (hasSelectResults && !isDataViewDismissed)
 
+  const mainSqlEditorRef = useRef<SqlEditorHandle>(null)
+  const splitSqlEditorRef = useRef<SqlEditorHandle>(null)
+
+  const handleOpenSearch = () => {
+    if (showDataView && !isEditorExpanded) {
+      setIsEditorExpanded(true)
+      setTimeout(() => {
+        splitSqlEditorRef.current?.openSearch()
+      }, 50)
+    } else {
+      const editor =
+        showDataView && isEditorExpanded
+          ? splitSqlEditorRef.current
+          : mainSqlEditorRef.current
+      editor?.openSearch()
+    }
+  }
+
   return (
     <div className="flex-1 flex flex-col bg-base overflow-hidden select-none">
       {/* Query Action Toolbar */}
@@ -498,6 +516,16 @@ export const SqlWorkspace: React.FC<SqlWorkspaceProps> = ({
             title="Cancel Execution"
           >
             <Square className="w-2.5 h-2.5 fill-current" />
+          </button>
+
+          {/* Search / Find in Query Console (⌘F) */}
+          <button
+            type="button"
+            onClick={handleOpenSearch}
+            className="w-6 h-6 rounded text-muted hover:text-primary hover:bg-elevated transition-colors flex items-center justify-center shrink-0 cursor-pointer"
+            title="Find in query console (⌘F)"
+          >
+            <Search className="w-3.5 h-3.5" />
           </button>
 
           <div className="h-4 w-[1px] bg-[#282723] mx-0.5"></div>
@@ -1176,6 +1204,7 @@ export const SqlWorkspace: React.FC<SqlWorkspaceProps> = ({
         <div className="flex-1 w-full h-full bg-base relative overflow-hidden flex flex-col">
           <div className="flex-1 w-full h-full relative overflow-hidden">
             <SqlEditor
+              ref={mainSqlEditorRef}
               value={query}
               onChange={setQuery}
               onExecute={onExecute}
@@ -1233,6 +1262,7 @@ export const SqlWorkspace: React.FC<SqlWorkspaceProps> = ({
                 className="w-full border-b border-border-base bg-base relative shrink-0 overflow-hidden flex"
               >
                 <SqlEditor
+                  ref={splitSqlEditorRef}
                   value={query}
                   onChange={setQuery}
                   onExecute={onExecute}

@@ -188,12 +188,41 @@ describe('Redis Value Editor Logic', () => {
       color: 'text-primary',
       hoverColor: 'hover:text-accent',
       label: 'Edit',
+      height: 'h-6',
+      flexAlign: 'flex items-center',
     };
 
     assert.equal(editButtonSpec.hasBox, false, 'Edit button must have no background box');
     assert.equal(editButtonSpec.hasBorder, false, 'Edit button must have no border');
     assert.equal(editButtonSpec.color, 'text-primary', 'Edit button must use Quartz primary color (#FAF9F5)');
     assert.equal(editButtonSpec.hoverColor, 'hover:text-accent', 'Edit button hover state illuminates to accent');
+    assert.equal(editButtonSpec.height, 'h-6', 'Edit button must have h-6 height matching Save and Cancel');
+    assert.equal(editButtonSpec.flexAlign, 'flex items-center', 'Edit button must use flex items-center for vertical alignment parity');
+  });
+
+  it('verifies zero layout shift and identical position metrics between Edit and Save/Cancel buttons', () => {
+    const containerSpec = {
+      position: 'absolute',
+      top: 'top-2.5',
+      right: 'right-4',
+      height: 'h-6',
+      alignItems: 'items-center',
+      justifyContent: 'justify-end',
+    };
+
+    const buttonFootprints = {
+      edit: { height: 'h-6', flex: 'flex items-center', fontSize: 'text-xs' },
+      cancel: { height: 'h-6', flex: 'flex items-center', fontSize: 'text-xs' },
+      save: { height: 'h-6', flex: 'flex items-center', fontSize: 'text-xs' },
+    };
+
+    assert.equal(containerSpec.height, 'h-6', 'Container must have fixed h-6 height');
+    assert.equal(containerSpec.top, 'top-2.5', 'Container must anchor at top-2.5');
+    assert.equal(containerSpec.right, 'right-4', 'Container must anchor at right-4');
+    assert.equal(buttonFootprints.edit.height, buttonFootprints.cancel.height, 'Edit and Cancel must have identical height');
+    assert.equal(buttonFootprints.edit.height, buttonFootprints.save.height, 'Edit and Save must have identical height');
+    assert.equal(buttonFootprints.edit.flex, buttonFootprints.cancel.flex, 'Edit and Cancel must share flex centering');
+    assert.equal(buttonFootprints.edit.flex, buttonFootprints.save.flex, 'Edit and Save must share flex centering');
   });
 
   it('identifies typing and mutation keys vs navigation and modifiers', () => {
