@@ -343,7 +343,7 @@ export const RedisValueEditor = forwardRef<
             : [EditorState.readOnly.of(false), ...activeLineExtensions()],
         ),
         searchCompartment.current.of(
-          editorSearchExtensions({ isReadOnly: readOnly, offsetForRedisActions: true }),
+          editorSearchExtensions({ isReadOnly: readOnly }),
         ),
         saveKeymap,
         keymap.of([...closeBracketsKeymap, ...defaultKeymap, ...historyKeymap]),
@@ -450,7 +450,7 @@ export const RedisValueEditor = forwardRef<
             : [EditorState.readOnly.of(false), ...activeLineExtensions()],
         ),
         searchCompartment.current.reconfigure(
-          editorSearchExtensions({ isReadOnly: readOnly, offsetForRedisActions: true }),
+          editorSearchExtensions({ isReadOnly: readOnly }),
         ),
       ],
     })

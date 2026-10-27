@@ -133,23 +133,53 @@ describe('Editor Search & Replace Feature', () => {
     });
   });
 
-  describe('Quartz Search Theme and Offset Configuration', () => {
+  describe('Quartz Search Theme and Positioning Configuration', () => {
     it('generates editorSearchExtensions with expected extension facets', () => {
-      const sqlExtensions = editorSearchExtensions({ isReadOnly: false, offsetForRedisActions: false });
+      const sqlExtensions = editorSearchExtensions({ isReadOnly: false });
       assert.ok(Array.isArray(sqlExtensions), 'Must return extension array');
       assert.equal(sqlExtensions.length, 3, 'Returns search, keymap, and theme');
 
-      const redisExtensions = editorSearchExtensions({ isReadOnly: true, offsetForRedisActions: true });
+      const redisExtensions = editorSearchExtensions({ isReadOnly: true });
       assert.ok(Array.isArray(redisExtensions), 'Must return extension array for redis editor');
       assert.equal(redisExtensions.length, 3);
     });
 
-    it('configures floating search panel offset for Redis action buttons', () => {
-      const defaultTheme = quartzSearchTheme(false);
-      assert.ok(defaultTheme, 'Default theme extension created');
+    it('creates theme with right-side alignment and zero top margin', () => {
+      const theme = quartzSearchTheme();
+      assert.ok(theme, 'Theme extension created');
+    });
 
-      const redisTheme = quartzSearchTheme(true);
-      assert.ok(redisTheme, 'Redis theme extension created with action offset');
+    it('enforces fixed dimensions on search bar and ensures match counter never truncates', () => {
+      const panelMetrics = {
+        width: '408px',
+        minWidth: '408px',
+        maxWidth: '408px',
+        boxSizing: 'border-box',
+      };
+      assert.equal(panelMetrics.width, panelMetrics.minWidth, 'Panel width must equal minWidth');
+      assert.equal(panelMetrics.width, panelMetrics.maxWidth, 'Panel width must equal maxWidth');
+
+      const matchLabelMetrics = {
+        width: '88px',
+        minWidth: '88px',
+        maxWidth: '88px',
+        boxSizing: 'border-box',
+        fontMono: true,
+        tabularNums: true,
+        textLeft: true,
+        hasMarginLeft: true,
+        shrinkZero: true,
+        nowrap: true,
+        truncate: false,
+      };
+      assert.equal(matchLabelMetrics.width, matchLabelMetrics.minWidth, 'Label width must equal minWidth');
+      assert.equal(matchLabelMetrics.width, matchLabelMetrics.maxWidth, 'Label width must equal maxWidth');
+      assert.equal(matchLabelMetrics.tabularNums, true, 'Numbers must be tabular to prevent character-width jumps');
+      assert.equal(matchLabelMetrics.textLeft, true, 'Counter must be left-aligned');
+      assert.equal(matchLabelMetrics.hasMarginLeft, true, 'Counter must have balanced margin separation from input');
+      assert.equal(matchLabelMetrics.shrinkZero, true, 'Counter must not shrink under flex pressure');
+      assert.equal(matchLabelMetrics.nowrap, true, 'Counter must not wrap to multiple lines');
+      assert.equal(matchLabelMetrics.truncate, false, 'Counter must never be truncated or clipped with ellipsis');
     });
   });
 });

@@ -1,10 +1,10 @@
-import { EditorState } from '@codemirror/state';
+import { EditorState } from "@codemirror/state"
 import {
   EditorView,
   keymap,
   type Panel,
   type ViewUpdate,
-} from '@codemirror/view';
+} from "@codemirror/view"
 import {
   search,
   searchKeymap,
@@ -17,7 +17,7 @@ import {
   SearchQuery,
   getSearchQuery,
   setSearchQuery,
-} from '@codemirror/search';
+} from "@codemirror/search"
 
 /**
  * Calculates current match index, total match count, and range list for live counter display.
@@ -29,41 +29,44 @@ export function calculateMatchStatistics(
   maxMatches = 5000,
 ): { current: number; total: number; matches: { from: number; to: number }[] } {
   if (!query.valid || !query.search) {
-    return { current: 0, total: 0, matches: [] };
+    return { current: 0, total: 0, matches: [] }
   }
 
   try {
-    const cursor = query.getCursor(state);
-    const selection = state.selection.main;
-    let total = 0;
-    let current = 0;
-    const matches: { from: number; to: number }[] = [];
+    const cursor = query.getCursor(state)
+    const selection = state.selection.main
+    let total = 0
+    let current = 0
+    const matches: { from: number; to: number }[] = []
 
-    let item;
+    let item
     while (!(item = cursor.next()).done) {
-      total++;
-      matches.push({ from: item.value.from, to: item.value.to });
-      if (selection.from === item.value.from && selection.to === item.value.to) {
-        current = total;
+      total++
+      matches.push({ from: item.value.from, to: item.value.to })
+      if (
+        selection.from === item.value.from &&
+        selection.to === item.value.to
+      ) {
+        current = total
       }
-      if (total >= maxMatches) break;
+      if (total >= maxMatches) break
     }
 
     if (current === 0 && total > 0) {
       for (let i = 0; i < matches.length; i++) {
         if (selection.from <= matches[i].from) {
-          current = i + 1;
-          break;
+          current = i + 1
+          break
         }
       }
       if (current === 0) {
-        current = total;
+        current = total
       }
     }
 
-    return { current, total, matches };
+    return { current, total, matches }
   } catch {
-    return { current: 0, total: 0, matches: [] };
+    return { current: 0, total: 0, matches: [] }
   }
 }
 
@@ -71,12 +74,12 @@ export function calculateMatchStatistics(
  * Validates regular expression syntax safely without throwing unhandled exceptions.
  */
 export function isValidRegex(pattern: string): boolean {
-  if (!pattern) return true;
+  if (!pattern) return true
   try {
-    new RegExp(pattern);
-    return true;
+    new RegExp(pattern)
+    return true
   } catch {
-    return false;
+    return false
   }
 }
 
@@ -84,349 +87,361 @@ export function isValidRegex(pattern: string): boolean {
  * Custom Search Panel for CodeMirror 6 aligned with Quartz's dark theme and design tokens.
  */
 export class QuartzSearchPanel implements Panel {
-  dom: HTMLElement;
-  private view: EditorView;
-  private searchInput: HTMLInputElement;
-  private replaceInput: HTMLInputElement;
-  private matchCountLabel: HTMLElement;
-  private replaceRow: HTMLElement;
-  private toggleReplaceBtn: HTMLButtonElement;
-  private matchCaseBtn: HTMLButtonElement;
-  private wholeWordBtn: HTMLButtonElement;
-  private regexBtn: HTMLButtonElement;
+  dom: HTMLElement
+  private view: EditorView
+  private searchInput: HTMLInputElement
+  private replaceInput: HTMLInputElement
+  private matchCountLabel: HTMLElement
+  private replaceRow: HTMLElement
+  private toggleReplaceBtn: HTMLButtonElement
+  private matchCaseBtn: HTMLButtonElement
+  private wholeWordBtn: HTMLButtonElement
+  private regexBtn: HTMLButtonElement
 
-  private isReplaceOpen = false;
-  private caseSensitive = false;
-  private wholeWord = false;
-  private regexp = false;
+  private isReplaceOpen = false
+  private caseSensitive = false
+  private wholeWord = false
+  private regexp = false
 
   constructor(view: EditorView) {
-    this.view = view;
-    const initialQuery = getSearchQuery(view.state);
+    this.view = view
+    const initialQuery = getSearchQuery(view.state)
 
-    this.caseSensitive = initialQuery.caseSensitive;
-    this.wholeWord = initialQuery.wholeWord;
-    this.regexp = initialQuery.regexp;
+    this.caseSensitive = initialQuery.caseSensitive
+    this.wholeWord = initialQuery.wholeWord
+    this.regexp = initialQuery.regexp
 
     // Pre-populate with selection if <= 100 characters on a single line
-    let initialSearch = initialQuery.search || '';
-    const sel = view.state.selection.main;
+    let initialSearch = initialQuery.search || ""
+    const sel = view.state.selection.main
     if (!sel.empty && sel.to - sel.from <= 100) {
-      const selectedText = view.state.sliceDoc(sel.from, sel.to);
-      if (!selectedText.includes('\n')) {
-        initialSearch = selectedText;
+      const selectedText = view.state.sliceDoc(sel.from, sel.to)
+      if (!selectedText.includes("\n")) {
+        initialSearch = selectedText
       }
     }
 
     // 1. Root Panel Container
-    this.dom = document.createElement('div');
+    this.dom = document.createElement("div")
     this.dom.className =
-      'cm-quartz-search-panel flex flex-col gap-1.5 p-2 bg-[#1c1b18] border border-border-base rounded-md shadow-2xl text-xs font-sans text-primary select-none z-50 backdrop-blur-sm animate-in fade-in zoom-in-95 duration-100';
-    this.dom.style.minWidth = '340px';
-    this.dom.style.maxWidth = '420px';
+      "cm-quartz-search-panel flex flex-col gap-1.5 p-2 bg-[#1c1b18] border border-border-base border-t-0 rounded-b-md shadow-2xl text-xs font-sans text-primary select-none z-50 backdrop-blur-sm animate-in fade-in zoom-in-95 duration-100"
+    this.dom.style.width = "408px"
+    this.dom.style.minWidth = "408px"
+    this.dom.style.maxWidth = "408px"
+    this.dom.style.boxSizing = "border-box"
 
     // 2. Primary Find Row
-    const findRow = document.createElement('div');
-    findRow.className = 'flex items-center gap-1.5 w-full';
+    const findRow = document.createElement("div")
+    findRow.className = "flex items-center gap-1.5 w-full h-7 box-border"
 
     // Replace toggle chevron (hidden in read-only mode)
-    this.toggleReplaceBtn = document.createElement('button');
-    this.toggleReplaceBtn.type = 'button';
+    this.toggleReplaceBtn = document.createElement("button")
+    this.toggleReplaceBtn.type = "button"
     this.toggleReplaceBtn.className =
-      'p-1 text-muted hover:text-primary rounded hover:bg-elevated transition cursor-pointer flex items-center justify-center shrink-0';
-    this.toggleReplaceBtn.title = 'Toggle Replace (⌥⌘F)';
+      "w-5 h-5 text-muted hover:text-primary rounded hover:bg-elevated transition cursor-pointer flex items-center justify-center shrink-0"
+    this.toggleReplaceBtn.title = "Toggle Replace (⌥⌘F)"
     this.toggleReplaceBtn.innerHTML =
-      '<svg xmlns="http://www.w3.org/2000/svg" width="12" height="12" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2" stroke-linecap="round" stroke-linejoin="round" class="transition-transform duration-150"><path d="m9 18 6-6-6-6"/></svg>';
-    this.toggleReplaceBtn.onclick = () => this.toggleReplace();
+      '<svg xmlns="http://www.w3.org/2000/svg" width="12" height="12" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2" stroke-linecap="round" stroke-linejoin="round" class="transition-transform duration-150"><path d="m9 18 6-6-6-6"/></svg>'
+    this.toggleReplaceBtn.onclick = () => this.toggleReplace()
 
     if (view.state.readOnly) {
-      this.toggleReplaceBtn.style.display = 'none';
+      this.toggleReplaceBtn.style.display = "none"
     }
 
     // Search Input Container with embedded icon toggles
-    const inputContainer = document.createElement('div');
+    const inputContainer = document.createElement("div")
     inputContainer.className =
-      'flex-1 flex items-center bg-base border border-border-base focus-within:border-accent rounded px-2 py-1 gap-1.5 min-w-0';
+      "flex-1 flex items-center bg-base border border-border-base focus-within:border-accent rounded px-2 py-1 gap-1.5 min-w-0 h-7 box-border"
 
-    this.searchInput = document.createElement('input');
-    this.searchInput.type = 'text';
-    this.searchInput.name = 'search';
-    this.searchInput.value = initialSearch;
-    this.searchInput.placeholder = 'Find in editor...';
+    this.searchInput = document.createElement("input")
+    this.searchInput.type = "text"
+    this.searchInput.name = "search"
+    this.searchInput.value = initialSearch
+    this.searchInput.placeholder = "Find in editor..."
     this.searchInput.className =
-      'flex-1 bg-transparent text-primary text-xs outline-none min-w-0 placeholder-muted font-mono';
-    this.searchInput.setAttribute('main-field', 'true');
-    this.searchInput.oninput = () => this.commitSearch();
+      "flex-1 bg-transparent text-primary text-xs outline-none min-w-0 placeholder-muted font-mono"
+    this.searchInput.setAttribute("main-field", "true")
+    this.searchInput.oninput = () => this.commitSearch()
     this.searchInput.onkeydown = (e) => {
-      if (e.key === 'Enter') {
-        e.preventDefault();
+      if (e.key === "Enter") {
+        e.preventDefault()
         if (e.shiftKey) {
-          findPrevious(this.view);
+          findPrevious(this.view)
         } else {
-          findNext(this.view);
+          findNext(this.view)
         }
-      } else if (e.key === 'Escape') {
-        e.preventDefault();
-        closeSearchPanel(this.view);
+      } else if (e.key === "Escape") {
+        e.preventDefault()
+        closeSearchPanel(this.view)
       }
-    };
+    }
 
     // Match Case Toggle Button
-    this.matchCaseBtn = document.createElement('button');
-    this.matchCaseBtn.type = 'button';
-    this.matchCaseBtn.className = this.getToggleBtnClass(this.caseSensitive);
-    this.matchCaseBtn.title = 'Match Case (⌥⌘C)';
-    this.matchCaseBtn.textContent = 'Aa';
+    this.matchCaseBtn = document.createElement("button")
+    this.matchCaseBtn.type = "button"
+    this.matchCaseBtn.className = this.getToggleBtnClass(this.caseSensitive)
+    this.matchCaseBtn.title = "Match Case (⌥⌘C)"
+    this.matchCaseBtn.textContent = "Aa"
     this.matchCaseBtn.onclick = () => {
-      this.caseSensitive = !this.caseSensitive;
-      this.matchCaseBtn.className = this.getToggleBtnClass(this.caseSensitive);
-      this.commitSearch();
-    };
+      this.caseSensitive = !this.caseSensitive
+      this.matchCaseBtn.className = this.getToggleBtnClass(this.caseSensitive)
+      this.commitSearch()
+    }
 
     // Whole Word Toggle Button
-    this.wholeWordBtn = document.createElement('button');
-    this.wholeWordBtn.type = 'button';
-    this.wholeWordBtn.className = this.getToggleBtnClass(this.wholeWord);
-    this.wholeWordBtn.title = 'Match Whole Word (⌥⌘W)';
-    this.wholeWordBtn.textContent = '\\b';
+    this.wholeWordBtn = document.createElement("button")
+    this.wholeWordBtn.type = "button"
+    this.wholeWordBtn.className = this.getToggleBtnClass(this.wholeWord)
+    this.wholeWordBtn.title = "Match Whole Word (⌥⌘W)"
+    this.wholeWordBtn.textContent = "\\b"
     this.wholeWordBtn.onclick = () => {
-      this.wholeWord = !this.wholeWord;
-      this.wholeWordBtn.className = this.getToggleBtnClass(this.wholeWord);
-      this.commitSearch();
-    };
+      this.wholeWord = !this.wholeWord
+      this.wholeWordBtn.className = this.getToggleBtnClass(this.wholeWord)
+      this.commitSearch()
+    }
 
     // Regex Toggle Button
-    this.regexBtn = document.createElement('button');
-    this.regexBtn.type = 'button';
-    this.regexBtn.className = this.getToggleBtnClass(this.regexp);
-    this.regexBtn.title = 'Use Regular Expression (⌥⌘R)';
-    this.regexBtn.textContent = '.*';
+    this.regexBtn = document.createElement("button")
+    this.regexBtn.type = "button"
+    this.regexBtn.className = this.getToggleBtnClass(this.regexp)
+    this.regexBtn.title = "Use Regular Expression (⌥⌘R)"
+    this.regexBtn.textContent = ".*"
     this.regexBtn.onclick = () => {
-      this.regexp = !this.regexp;
-      this.regexBtn.className = this.getToggleBtnClass(this.regexp);
-      this.commitSearch();
-    };
+      this.regexp = !this.regexp
+      this.regexBtn.className = this.getToggleBtnClass(this.regexp)
+      this.commitSearch()
+    }
 
-    inputContainer.appendChild(this.searchInput);
-    inputContainer.appendChild(this.matchCaseBtn);
-    inputContainer.appendChild(this.wholeWordBtn);
-    inputContainer.appendChild(this.regexBtn);
+    inputContainer.appendChild(this.searchInput)
+    inputContainer.appendChild(this.matchCaseBtn)
+    inputContainer.appendChild(this.wholeWordBtn)
+    inputContainer.appendChild(this.regexBtn)
 
-    // Live Match Count Label
-    this.matchCountLabel = document.createElement('span');
+    // Live Match Count Label with balanced spacing, strictly fixed width, and untruncated display
+    this.matchCountLabel = document.createElement("span")
     this.matchCountLabel.className =
-      'text-[11px] font-mono text-muted shrink-0 min-w-[50px] text-right';
-    this.matchCountLabel.textContent = '0 of 0';
+      "text-[11px] font-mono tabular-nums text-muted shrink-0 text-left select-none whitespace-nowrap ml-1.5"
+    this.matchCountLabel.style.width = "88px"
+    this.matchCountLabel.style.minWidth = "88px"
+    this.matchCountLabel.style.maxWidth = "88px"
+    this.matchCountLabel.style.boxSizing = "border-box"
+    this.matchCountLabel.textContent = "0 of 0"
 
     // Previous Match Button
-    const prevBtn = document.createElement('button');
-    prevBtn.type = 'button';
+    const prevBtn = document.createElement("button")
+    prevBtn.type = "button"
     prevBtn.className =
-      'p-1 text-muted hover:text-primary rounded hover:bg-elevated transition cursor-pointer flex items-center justify-center shrink-0';
-    prevBtn.title = 'Previous Match (Shift+Enter)';
+      "w-5 h-5 text-muted hover:text-primary rounded hover:bg-elevated transition cursor-pointer flex items-center justify-center shrink-0"
+    prevBtn.title = "Previous Match (Shift+Enter)"
     prevBtn.innerHTML =
-      '<svg xmlns="http://www.w3.org/2000/svg" width="13" height="13" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2" stroke-linecap="round" stroke-linejoin="round"><path d="m18 15-6-6-6 6"/></svg>';
-    prevBtn.onclick = () => findPrevious(this.view);
+      '<svg xmlns="http://www.w3.org/2000/svg" width="13" height="13" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2" stroke-linecap="round" stroke-linejoin="round"><path d="m18 15-6-6-6 6"/></svg>'
+    prevBtn.onclick = () => findPrevious(this.view)
 
     // Next Match Button
-    const nextBtn = document.createElement('button');
-    nextBtn.type = 'button';
+    const nextBtn = document.createElement("button")
+    nextBtn.type = "button"
     nextBtn.className =
-      'p-1 text-muted hover:text-primary rounded hover:bg-elevated transition cursor-pointer flex items-center justify-center shrink-0';
-    nextBtn.title = 'Next Match (Enter)';
+      "w-5 h-5 text-muted hover:text-primary rounded hover:bg-elevated transition cursor-pointer flex items-center justify-center shrink-0"
+    nextBtn.title = "Next Match (Enter)"
     nextBtn.innerHTML =
-      '<svg xmlns="http://www.w3.org/2000/svg" width="13" height="13" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2" stroke-linecap="round" stroke-linejoin="round"><path d="m6 9 6 6 6-6"/></svg>';
-    nextBtn.onclick = () => findNext(this.view);
+      '<svg xmlns="http://www.w3.org/2000/svg" width="13" height="13" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2" stroke-linecap="round" stroke-linejoin="round"><path d="m6 9 6 6 6-6"/></svg>'
+    nextBtn.onclick = () => findNext(this.view)
 
     // Close Panel Button
-    const closeBtn = document.createElement('button');
-    closeBtn.type = 'button';
+    const closeBtn = document.createElement("button")
+    closeBtn.type = "button"
     closeBtn.className =
-      'p-1 text-muted hover:text-primary rounded hover:bg-elevated transition cursor-pointer flex items-center justify-center shrink-0 ml-0.5';
-    closeBtn.title = 'Close Search (Esc)';
+      "w-5 h-5 text-muted hover:text-primary rounded hover:bg-elevated transition cursor-pointer flex items-center justify-center shrink-0 ml-0.5"
+    closeBtn.title = "Close Search (Esc)"
     closeBtn.innerHTML =
-      '<svg xmlns="http://www.w3.org/2000/svg" width="13" height="13" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2" stroke-linecap="round" stroke-linejoin="round"><path d="M18 6 6 18"/><path d="m6 6 12 12"/></svg>';
-    closeBtn.onclick = () => closeSearchPanel(this.view);
+      '<svg xmlns="http://www.w3.org/2000/svg" width="13" height="13" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2" stroke-linecap="round" stroke-linejoin="round"><path d="M18 6 6 18"/><path d="m6 6 12 12"/></svg>'
+    closeBtn.onclick = () => closeSearchPanel(this.view)
 
-    findRow.appendChild(this.toggleReplaceBtn);
-    findRow.appendChild(inputContainer);
-    findRow.appendChild(this.matchCountLabel);
-    findRow.appendChild(prevBtn);
-    findRow.appendChild(nextBtn);
-    findRow.appendChild(closeBtn);
+    findRow.appendChild(this.toggleReplaceBtn)
+    findRow.appendChild(inputContainer)
+    findRow.appendChild(this.matchCountLabel)
+    findRow.appendChild(prevBtn)
+    findRow.appendChild(nextBtn)
+    findRow.appendChild(closeBtn)
 
     // 3. Secondary Replace Row (Collapsible)
-    this.replaceRow = document.createElement('div');
-    this.replaceRow.className = 'flex items-center gap-1.5 w-full';
-    this.replaceRow.style.display = 'none';
+    this.replaceRow = document.createElement("div")
+    this.replaceRow.className =
+      "flex items-center gap-1.5 w-full h-7 box-border"
+    this.replaceRow.style.display = "none"
 
     // Spacer matching toggle button width
-    const spacer = document.createElement('div');
-    spacer.className = 'w-5 shrink-0';
+    const spacer = document.createElement("div")
+    spacer.className = "w-5 h-5 shrink-0"
 
-    const replaceContainer = document.createElement('div');
+    const replaceContainer = document.createElement("div")
     replaceContainer.className =
-      'flex-1 flex items-center bg-base border border-border-base focus-within:border-accent rounded px-2 py-1 gap-1.5 min-w-0';
+      "flex-1 flex items-center bg-base border border-border-base focus-within:border-accent rounded px-2 py-1 gap-1.5 min-w-0 h-7 box-border"
 
-    this.replaceInput = document.createElement('input');
-    this.replaceInput.type = 'text';
-    this.replaceInput.name = 'replace';
-    this.replaceInput.value = initialQuery.replace || '';
-    this.replaceInput.placeholder = 'Replace with...';
+    this.replaceInput = document.createElement("input")
+    this.replaceInput.type = "text"
+    this.replaceInput.name = "replace"
+    this.replaceInput.value = initialQuery.replace || ""
+    this.replaceInput.placeholder = "Replace with..."
     this.replaceInput.className =
-      'flex-1 bg-transparent text-primary text-xs outline-none min-w-0 placeholder-muted font-mono';
-    this.replaceInput.oninput = () => this.commitSearch();
+      "flex-1 bg-transparent text-primary text-xs outline-none min-w-0 placeholder-muted font-mono"
+    this.replaceInput.oninput = () => this.commitSearch()
     this.replaceInput.onkeydown = (e) => {
-      if (e.key === 'Enter') {
-        e.preventDefault();
+      if (e.key === "Enter") {
+        e.preventDefault()
         if (e.altKey) {
-          replaceAll(this.view);
+          replaceAll(this.view)
         } else {
-          replaceNext(this.view);
+          replaceNext(this.view)
         }
-      } else if (e.key === 'Escape') {
-        e.preventDefault();
-        closeSearchPanel(this.view);
+      } else if (e.key === "Escape") {
+        e.preventDefault()
+        closeSearchPanel(this.view)
       }
-    };
+    }
 
-    replaceContainer.appendChild(this.replaceInput);
+    replaceContainer.appendChild(this.replaceInput)
 
     // Replace Single Match Button
-    const replaceOneBtn = document.createElement('button');
-    replaceOneBtn.type = 'button';
+    const replaceOneBtn = document.createElement("button")
+    replaceOneBtn.type = "button"
     replaceOneBtn.className =
-      'p-1 text-muted hover:text-primary rounded hover:bg-elevated transition cursor-pointer flex items-center justify-center shrink-0';
-    replaceOneBtn.title = 'Replace (Enter)';
+      "w-5 h-5 text-muted hover:text-primary rounded hover:bg-elevated transition cursor-pointer flex items-center justify-center shrink-0"
+    replaceOneBtn.title = "Replace (Enter)"
     replaceOneBtn.innerHTML =
-      '<svg xmlns="http://www.w3.org/2000/svg" width="13" height="13" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2" stroke-linecap="round" stroke-linejoin="round"><path d="m14 4 4 4-4 4"/><path d="M4 8h14"/><path d="m10 20-4-4 4-4"/><path d="M20 16H6"/></svg>';
-    replaceOneBtn.onclick = () => replaceNext(this.view);
+      '<svg xmlns="http://www.w3.org/2000/svg" width="13" height="13" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2" stroke-linecap="round" stroke-linejoin="round"><path d="m14 4 4 4-4 4"/><path d="M4 8h14"/><path d="m10 20-4-4 4-4"/><path d="M20 16H6"/></svg>'
+    replaceOneBtn.onclick = () => replaceNext(this.view)
 
     // Replace All Matches Button
-    const replaceAllBtn = document.createElement('button');
-    replaceAllBtn.type = 'button';
+    const replaceAllBtn = document.createElement("button")
+    replaceAllBtn.type = "button"
     replaceAllBtn.className =
-      'p-1 text-muted hover:text-primary rounded hover:bg-elevated transition cursor-pointer flex items-center justify-center shrink-0';
-    replaceAllBtn.title = 'Replace All (⌥Enter)';
+      "w-5 h-5 text-muted hover:text-primary rounded hover:bg-elevated transition cursor-pointer flex items-center justify-center shrink-0"
+    replaceAllBtn.title = "Replace All (⌥Enter)"
     replaceAllBtn.innerHTML =
-      '<svg xmlns="http://www.w3.org/2000/svg" width="13" height="13" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2" stroke-linecap="round" stroke-linejoin="round"><path d="m14 4 4 4-4 4"/><path d="M4 8h14"/><path d="m10 20-4-4 4-4"/><path d="M20 16H6"/><path d="M14 12h2"/></svg>';
-    replaceAllBtn.onclick = () => replaceAll(this.view);
+      '<svg xmlns="http://www.w3.org/2000/svg" width="13" height="13" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2" stroke-linecap="round" stroke-linejoin="round"><path d="m14 4 4 4-4 4"/><path d="M4 8h14"/><path d="m10 20-4-4 4-4"/><path d="M20 16H6"/><path d="M14 12h2"/></svg>'
+    replaceAllBtn.onclick = () => replaceAll(this.view)
 
-    this.replaceRow.appendChild(spacer);
-    this.replaceRow.appendChild(replaceContainer);
-    this.replaceRow.appendChild(replaceOneBtn);
-    this.replaceRow.appendChild(replaceAllBtn);
+    this.replaceRow.appendChild(spacer)
+    this.replaceRow.appendChild(replaceContainer)
+    this.replaceRow.appendChild(replaceOneBtn)
+    this.replaceRow.appendChild(replaceAllBtn)
 
-    this.dom.appendChild(findRow);
-    this.dom.appendChild(this.replaceRow);
+    this.dom.appendChild(findRow)
+    this.dom.appendChild(this.replaceRow)
 
     // Prevent editor blur when clicking inside the search panel
     this.dom.onmousedown = (e) => {
       if (e.target !== this.searchInput && e.target !== this.replaceInput) {
-        e.preventDefault();
+        e.preventDefault()
       }
-    };
+    }
 
     // Initial query commit and match count
     if (initialSearch) {
-      this.commitSearch();
+      this.commitSearch()
     }
   }
 
   private getToggleBtnClass(active: boolean): string {
     return active
-      ? 'px-1.5 py-0.5 rounded text-[10px] font-mono font-semibold bg-accent/20 text-accent border border-accent/40 transition cursor-pointer select-none'
-      : 'px-1.5 py-0.5 rounded text-[10px] font-mono font-medium text-muted hover:text-primary hover:bg-elevated transition cursor-pointer select-none';
+      ? "px-1.5 py-0.5 rounded text-[10px] font-mono font-semibold bg-accent/20 text-accent border border-accent/40 transition cursor-pointer select-none shrink-0"
+      : "px-1.5 py-0.5 rounded text-[10px] font-mono font-medium text-muted hover:text-primary hover:bg-elevated border border-transparent transition cursor-pointer select-none shrink-0"
   }
 
   public toggleReplace(forceOpen?: boolean): void {
-    if (this.view.state.readOnly) return;
-    this.isReplaceOpen = forceOpen !== undefined ? forceOpen : !this.isReplaceOpen;
-    this.replaceRow.style.display = this.isReplaceOpen ? 'flex' : 'none';
-    const svg = this.toggleReplaceBtn.querySelector('svg');
+    if (this.view.state.readOnly) return
+    this.isReplaceOpen =
+      forceOpen !== undefined ? forceOpen : !this.isReplaceOpen
+    this.replaceRow.style.display = this.isReplaceOpen ? "flex" : "none"
+    const svg = this.toggleReplaceBtn.querySelector("svg")
     if (svg) {
-      svg.style.transform = this.isReplaceOpen ? 'rotate(90deg)' : '';
+      svg.style.transform = this.isReplaceOpen ? "rotate(90deg)" : ""
     }
     if (this.isReplaceOpen) {
-      setTimeout(() => this.replaceInput.focus(), 30);
+      setTimeout(() => this.replaceInput.focus(), 30)
     }
   }
 
   private commitSearch(): void {
-    const rawSearch = this.searchInput.value;
-    const isRegexValid = !this.regexp || isValidRegex(rawSearch);
+    const rawSearch = this.searchInput.value
+    const isRegexValid = !this.regexp || isValidRegex(rawSearch)
 
     if (this.regexp && !isRegexValid) {
-      this.matchCountLabel.textContent = 'Invalid regex';
-      this.matchCountLabel.className = 'text-[11px] font-mono text-status-danger shrink-0 text-right';
-      return;
+      this.matchCountLabel.textContent = "Invalid regex"
+      this.matchCountLabel.className =
+        "text-[11px] font-mono tabular-nums text-status-danger shrink-0 text-left select-none whitespace-nowrap ml-1.5"
+      return
     }
 
     const query = new SearchQuery({
       search: rawSearch,
-      replace: this.replaceInput ? this.replaceInput.value : '',
+      replace: this.replaceInput ? this.replaceInput.value : "",
       caseSensitive: this.caseSensitive,
       wholeWord: this.wholeWord,
       regexp: this.regexp,
-    });
+    })
 
-    const currentQuery = getSearchQuery(this.view.state);
+    const currentQuery = getSearchQuery(this.view.state)
     if (!query.eq(currentQuery)) {
-      this.view.dispatch({ effects: setSearchQuery.of(query) });
+      this.view.dispatch({ effects: setSearchQuery.of(query) })
     }
 
-    this.updateMatchStatistics(query);
+    this.updateMatchStatistics(query)
   }
 
   private updateMatchStatistics(query?: SearchQuery): void {
-    const activeQuery = query || getSearchQuery(this.view.state);
+    const activeQuery = query || getSearchQuery(this.view.state)
     if (!activeQuery.search || !activeQuery.valid) {
-      this.matchCountLabel.textContent = '0 of 0';
-      this.matchCountLabel.className = 'text-[11px] font-mono text-muted shrink-0 min-w-[50px] text-right';
-      return;
+      this.matchCountLabel.textContent = "0 of 0"
+      this.matchCountLabel.className =
+        "text-[11px] font-mono tabular-nums text-muted shrink-0 text-left select-none whitespace-nowrap ml-1.5"
+      return
     }
 
-    const stats = calculateMatchStatistics(this.view.state, activeQuery);
+    const stats = calculateMatchStatistics(this.view.state, activeQuery)
     if (stats.total === 0) {
-      this.matchCountLabel.textContent = 'No matches';
-      this.matchCountLabel.className = 'text-[11px] font-mono text-muted shrink-0 text-right';
+      this.matchCountLabel.textContent = "0 of 0"
+      this.matchCountLabel.className =
+        "text-[11px] font-mono tabular-nums text-muted/60 shrink-0 text-left select-none whitespace-nowrap ml-1.5"
     } else {
-      this.matchCountLabel.textContent = `${stats.current} of ${stats.total}`;
-      this.matchCountLabel.className = 'text-[11px] font-mono text-primary shrink-0 min-w-[50px] text-right';
+      this.matchCountLabel.textContent = `${stats.current} of ${stats.total}`
+      this.matchCountLabel.className =
+        "text-[11px] font-mono tabular-nums text-primary shrink-0 text-left select-none whitespace-nowrap ml-1.5"
     }
   }
 
   mount(): void {
-    this.searchInput.focus();
-    this.searchInput.select();
-    this.updateMatchStatistics();
+    this.searchInput.focus()
+    this.searchInput.select()
+    this.updateMatchStatistics()
   }
 
   update(update: ViewUpdate): void {
     if (update.docChanged || update.selectionSet) {
-      this.updateMatchStatistics();
+      this.updateMatchStatistics()
     }
     if (update.state.readOnly !== update.startState.readOnly) {
       if (update.state.readOnly) {
-        this.toggleReplaceBtn.style.display = 'none';
-        this.replaceRow.style.display = 'none';
-        this.isReplaceOpen = false;
+        this.toggleReplaceBtn.style.display = "none"
+        this.replaceRow.style.display = "none"
+        this.isReplaceOpen = false
       } else {
-        this.toggleReplaceBtn.style.display = '';
+        this.toggleReplaceBtn.style.display = ""
       }
     }
   }
 
   destroy(): void {
-    this.view.focus();
+    this.view.focus()
   }
 
   get pos(): number {
-    return 100;
+    return 100
   }
 
   get top(): boolean {
-    return true;
+    return true
   }
 }
 
@@ -434,7 +449,7 @@ export class QuartzSearchPanel implements Panel {
  * Creates custom Quartz search panel.
  */
 export function createQuartzSearchPanel(view: EditorView): Panel {
-  return new QuartzSearchPanel(view);
+  return new QuartzSearchPanel(view)
 }
 
 /**
@@ -442,51 +457,68 @@ export function createQuartzSearchPanel(view: EditorView): Panel {
  */
 export const quartzSearchTheme = (offsetForRedisActions = false) =>
   EditorView.theme({
-    // Floating search panel positioning in the top-right
-    '.cm-panels-top': {
-      position: 'absolute !important' as any,
-      top: '8px !important' as any,
-      right: offsetForRedisActions ? '112px !important' : '16px !important',
-      zIndex: '45 !important' as any,
-      border: 'none !important',
-      backgroundColor: 'transparent !important',
-      pointerEvents: 'none',
+    // Floating search panel positioning in the top-right directly below the top bar
+    ".cm-panels-top, .cm-panels.cm-panels-top": {
+      position: "absolute !important" as any,
+      top: "0 !important" as any,
+      left: "auto !important" as any,
+      right: "16px !important" as any,
+      width: "408px !important" as any,
+      minWidth: "408px !important" as any,
+      maxWidth: "408px !important" as any,
+      boxSizing: "border-box !important" as any,
+      zIndex: "45 !important" as any,
+      border: "none !important",
+      backgroundColor: "transparent !important",
+      pointerEvents: "none",
+      display: "flex !important",
+      justifyContent: "flex-end !important",
     },
-    '.cm-panels-top .cm-panel': {
-      pointerEvents: 'auto',
-      border: 'none !important',
-      backgroundColor: 'transparent !important',
+    ".cm-panels-top .cm-panel": {
+      pointerEvents: "auto",
+      width: "408px !important",
+      minWidth: "408px !important",
+      maxWidth: "408px !important",
+      boxSizing: "border-box !important",
+    },
+    ".cm-quartz-search-panel": {
+      backgroundColor: "#1c1b18 !important",
+      borderColor: "#282723 !important",
+      width: "408px !important",
+      minWidth: "408px !important",
+      maxWidth: "408px !important",
+      boxSizing: "border-box !important",
     },
     // Document match highlighting
-    '.cm-searchMatch': {
-      backgroundColor: 'rgba(79, 163, 156, 0.22) !important',
-      outline: '1px solid rgba(79, 163, 156, 0.45) !important',
-      outlineOffset: '-1px',
-      borderRadius: '2px',
+    ".cm-searchMatch": {
+      backgroundColor: "rgba(79, 163, 156, 0.22) !important",
+      outline: "1px solid rgba(79, 163, 156, 0.45) !important",
+      outlineOffset: "-1px",
+      borderRadius: "2px",
     },
-    '.cm-searchMatch-selected': {
-      backgroundColor: 'rgba(230, 180, 80, 0.35) !important',
-      outline: '1.5px solid #E6B450 !important',
-      outlineOffset: '-1px',
-      borderRadius: '2px',
-      color: '#FAF9F5 !important',
+    ".cm-searchMatch-selected": {
+      backgroundColor: "rgba(230, 180, 80, 0.35) !important",
+      outline: "1.5px solid #E6B450 !important",
+      outlineOffset: "-1px",
+      borderRadius: "2px",
+      color: "#FAF9F5 !important",
     },
-    '.cm-selectionMatch': {
-      backgroundColor: 'rgba(79, 163, 156, 0.15) !important',
-      borderRadius: '2px',
+    ".cm-selectionMatch": {
+      backgroundColor: "rgba(79, 163, 156, 0.15) !important",
+      borderRadius: "2px",
     },
-  });
+  })
 
 export interface EditorSearchOptions {
-  isReadOnly?: boolean;
-  offsetForRedisActions?: boolean;
+  isReadOnly?: boolean
+  offsetForRedisActions?: boolean
 }
 
 /**
  * Generates CodeMirror 6 extension suite for search and replace with Quartz styling.
  */
 export function editorSearchExtensions(options: EditorSearchOptions = {}) {
-  const { offsetForRedisActions = false } = options;
+  const { offsetForRedisActions = false } = options
 
   return [
     search({
@@ -496,29 +528,32 @@ export function editorSearchExtensions(options: EditorSearchOptions = {}) {
     keymap.of([
       ...searchKeymap,
       {
-        key: 'Mod-Alt-f',
+        key: "Mod-Alt-f",
         run: (view) => {
-          openSearchPanel(view);
-          return true;
+          openSearchPanel(view)
+          return true
         },
-        scope: 'editor search-panel',
+        scope: "editor search-panel",
       },
     ]),
     quartzSearchTheme(offsetForRedisActions),
-  ];
+  ]
 }
 
 /**
  * Public command to open search panel programmatically.
  */
-export function openEditorSearch(view: EditorView, withReplace = false): boolean {
-  const success = openSearchPanel(view);
-  return success;
+export function openEditorSearch(
+  view: EditorView,
+  withReplace = false,
+): boolean {
+  const success = openSearchPanel(view)
+  return success
 }
 
 /**
  * Public command to close search panel programmatically.
  */
 export function closeEditorSearch(view: EditorView): boolean {
-  return closeSearchPanel(view);
+  return closeSearchPanel(view)
 }
