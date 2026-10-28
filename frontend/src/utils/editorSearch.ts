@@ -71,6 +71,30 @@ export function calculateMatchStatistics(
 }
 
 /**
+ * Preserves the casing pattern (UPPERCASE, Titlecase, lowercase) of the matched text.
+ */
+export function preserveMatchCase(target: string, replacement: string): string {
+  if (!target || !replacement) return replacement
+  // All uppercase: FOO -> BAR
+  if (target === target.toUpperCase() && target !== target.toLowerCase()) {
+    return replacement.toUpperCase()
+  }
+  // Titlecase / Capitalized: Foo -> Bar
+  if (
+    target[0] === target[0].toUpperCase() &&
+    target[0] !== target[0].toLowerCase() &&
+    target.slice(1) === target.slice(1).toLowerCase()
+  ) {
+    return replacement.charAt(0).toUpperCase() + replacement.slice(1).toLowerCase()
+  }
+  // All lowercase: foo -> bar
+  if (target === target.toLowerCase() && target !== target.toUpperCase()) {
+    return replacement.toLowerCase()
+  }
+  return replacement
+}
+
+/**
  * Validates regular expression syntax safely without throwing unhandled exceptions.
  */
 export function isValidRegex(pattern: string): boolean {
@@ -98,10 +122,15 @@ export class QuartzSearchPanel implements Panel {
   private wholeWordBtn: HTMLButtonElement
   private regexBtn: HTMLButtonElement
 
+  private inputContainer: HTMLElement
+  private replaceContainer: HTMLElement
+  private preserveCaseBtn: HTMLButtonElement
   private isReplaceOpen = false
   private caseSensitive = false
   private wholeWord = false
   private regexp = false
+  private preserveCase = false
+  private resizeObserver?: ResizeObserver
 
   constructor(view: EditorView) {
     this.view = view
@@ -125,9 +154,8 @@ export class QuartzSearchPanel implements Panel {
     this.dom = document.createElement("div")
     this.dom.className =
       "cm-quartz-search-panel flex flex-col gap-1.5 p-2 bg-[#1c1b18] border border-border-base border-t-0 rounded-b-md shadow-2xl text-xs font-sans text-primary select-none z-50 backdrop-blur-sm animate-in fade-in zoom-in-95 duration-100"
-    this.dom.style.width = "408px"
-    this.dom.style.minWidth = "408px"
-    this.dom.style.maxWidth = "408px"
+    this.dom.style.width = "fit-content"
+    this.dom.style.minWidth = "428px"
     this.dom.style.boxSizing = "border-box"
 
     // 2. Primary Find Row
@@ -152,6 +180,7 @@ export class QuartzSearchPanel implements Panel {
     const inputContainer = document.createElement("div")
     inputContainer.className =
       "flex-1 flex items-center bg-base border border-border-base focus-within:border-accent rounded px-2 py-1 gap-1.5 min-w-0 h-7 box-border"
+    inputContainer.style.minWidth = "224px"
 
     this.searchInput = document.createElement("input")
     this.searchInput.type = "text"
@@ -212,20 +241,23 @@ export class QuartzSearchPanel implements Panel {
       this.commitSearch()
     }
 
-    inputContainer.appendChild(this.searchInput)
-    inputContainer.appendChild(this.matchCaseBtn)
-    inputContainer.appendChild(this.wholeWordBtn)
-    inputContainer.appendChild(this.regexBtn)
+    const togglesContainer = document.createElement("div")
+    togglesContainer.className = "flex items-center gap-0 shrink-0"
+    togglesContainer.appendChild(this.matchCaseBtn)
+    togglesContainer.appendChild(this.wholeWordBtn)
+    togglesContainer.appendChild(this.regexBtn)
 
-    // Live Match Count Label with balanced spacing, strictly fixed width, and untruncated display
+    inputContainer.appendChild(this.searchInput)
+    inputContainer.appendChild(togglesContainer)
+    this.inputContainer = inputContainer
+
+    // Live Match Count Label with balanced spacing and untruncated display
     this.matchCountLabel = document.createElement("span")
     this.matchCountLabel.className =
       "text-[11px] font-mono tabular-nums text-muted shrink-0 text-left select-none whitespace-nowrap ml-1.5"
-    this.matchCountLabel.style.width = "88px"
-    this.matchCountLabel.style.minWidth = "88px"
-    this.matchCountLabel.style.maxWidth = "88px"
+    this.matchCountLabel.style.minWidth = "68px"
     this.matchCountLabel.style.boxSizing = "border-box"
-    this.matchCountLabel.textContent = "0 of 0"
+    this.matchCountLabel.textContent = "No results"
 
     // Previous Match Button
     const prevBtn = document.createElement("button")
@@ -276,13 +308,16 @@ export class QuartzSearchPanel implements Panel {
 
     const replaceContainer = document.createElement("div")
     replaceContainer.className =
-      "flex-1 flex items-center bg-base border border-border-base focus-within:border-accent rounded px-2 py-1 gap-1.5 min-w-0 h-7 box-border"
+      "flex items-center bg-base border border-border-base focus-within:border-accent rounded px-2 py-1 gap-1.5 min-w-0 h-7 box-border shrink-0"
+    replaceContainer.style.minWidth = "224px"
+    replaceContainer.style.width = "224px"
+    this.replaceContainer = replaceContainer
 
     this.replaceInput = document.createElement("input")
     this.replaceInput.type = "text"
     this.replaceInput.name = "replace"
     this.replaceInput.value = initialQuery.replace || ""
-    this.replaceInput.placeholder = "Replace with..."
+    this.replaceInput.placeholder = "Replace"
     this.replaceInput.className =
       "flex-1 bg-transparent text-primary text-xs outline-none min-w-0 placeholder-muted font-mono"
     this.replaceInput.oninput = () => this.commitSearch()
@@ -290,9 +325,9 @@ export class QuartzSearchPanel implements Panel {
       if (e.key === "Enter") {
         e.preventDefault()
         if (e.altKey) {
-          replaceAll(this.view)
+          this.handleReplaceAll()
         } else {
-          replaceNext(this.view)
+          this.handleReplaceNext()
         }
       } else if (e.key === "Escape") {
         e.preventDefault()
@@ -300,7 +335,19 @@ export class QuartzSearchPanel implements Panel {
       }
     }
 
+    // Preserve Case Toggle Button ("AB", matching VS Code)
+    this.preserveCaseBtn = document.createElement("button")
+    this.preserveCaseBtn.type = "button"
+    this.preserveCaseBtn.className = this.getToggleBtnClass(this.preserveCase)
+    this.preserveCaseBtn.title = "Preserve Case (⌥⌘P)"
+    this.preserveCaseBtn.textContent = "AB"
+    this.preserveCaseBtn.onclick = () => {
+      this.preserveCase = !this.preserveCase
+      this.preserveCaseBtn.className = this.getToggleBtnClass(this.preserveCase)
+    }
+
     replaceContainer.appendChild(this.replaceInput)
+    replaceContainer.appendChild(this.preserveCaseBtn)
 
     // Replace Single Match Button
     const replaceOneBtn = document.createElement("button")
@@ -310,7 +357,7 @@ export class QuartzSearchPanel implements Panel {
     replaceOneBtn.title = "Replace (Enter)"
     replaceOneBtn.innerHTML =
       '<svg xmlns="http://www.w3.org/2000/svg" width="13" height="13" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2" stroke-linecap="round" stroke-linejoin="round"><path d="m14 4 4 4-4 4"/><path d="M4 8h14"/><path d="m10 20-4-4 4-4"/><path d="M20 16H6"/></svg>'
-    replaceOneBtn.onclick = () => replaceNext(this.view)
+    replaceOneBtn.onclick = () => this.handleReplaceNext()
 
     // Replace All Matches Button
     const replaceAllBtn = document.createElement("button")
@@ -320,12 +367,17 @@ export class QuartzSearchPanel implements Panel {
     replaceAllBtn.title = "Replace All (⌥Enter)"
     replaceAllBtn.innerHTML =
       '<svg xmlns="http://www.w3.org/2000/svg" width="13" height="13" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2" stroke-linecap="round" stroke-linejoin="round"><path d="m14 4 4 4-4 4"/><path d="M4 8h14"/><path d="m10 20-4-4 4-4"/><path d="M20 16H6"/><path d="M14 12h2"/></svg>'
-    replaceAllBtn.onclick = () => replaceAll(this.view)
+    replaceAllBtn.onclick = () => this.handleReplaceAll()
 
     this.replaceRow.appendChild(spacer)
     this.replaceRow.appendChild(replaceContainer)
     this.replaceRow.appendChild(replaceOneBtn)
     this.replaceRow.appendChild(replaceAllBtn)
+
+    if (typeof ResizeObserver !== "undefined") {
+      this.resizeObserver = new ResizeObserver(() => this.syncInputWidths())
+      this.resizeObserver.observe(this.inputContainer)
+    }
 
     this.dom.appendChild(findRow)
     this.dom.appendChild(this.replaceRow)
@@ -345,8 +397,70 @@ export class QuartzSearchPanel implements Panel {
 
   private getToggleBtnClass(active: boolean): string {
     return active
-      ? "px-1.5 py-0.5 rounded text-[10px] font-mono font-semibold bg-accent/20 text-accent border border-accent/40 transition cursor-pointer select-none shrink-0"
-      : "px-1.5 py-0.5 rounded text-[10px] font-mono font-medium text-muted hover:text-primary hover:bg-elevated border border-transparent transition cursor-pointer select-none shrink-0"
+      ? "px-1 py-0.5 rounded text-[10px] font-mono font-semibold bg-accent/20 text-accent border border-accent/40 transition cursor-pointer select-none shrink-0"
+      : "px-1 py-0.5 rounded text-[10px] font-mono font-medium text-muted hover:text-primary hover:bg-elevated border border-transparent transition cursor-pointer select-none shrink-0"
+  }
+
+  private syncInputWidths = (): void => {
+    if (this.inputContainer && this.replaceContainer) {
+      const w = this.inputContainer.offsetWidth
+      if (w > 0) {
+        this.replaceContainer.style.width = `${w}px`
+        this.replaceContainer.style.minWidth = `${w}px`
+        this.replaceContainer.style.maxWidth = `${w}px`
+      }
+    }
+  }
+
+  private handleReplaceNext(): void {
+    if (this.view.state.readOnly) return
+    const sel = this.view.state.selection.main
+    if (this.preserveCase && !sel.empty) {
+      const matched = this.view.state.sliceDoc(sel.from, sel.to)
+      const adjusted = preserveMatchCase(matched, this.replaceInput.value)
+      if (adjusted !== this.replaceInput.value) {
+        const query = new SearchQuery({
+          search: this.searchInput.value,
+          replace: adjusted,
+          caseSensitive: this.caseSensitive,
+          wholeWord: this.wholeWord,
+          regexp: this.regexp,
+        })
+        this.view.dispatch({ effects: setSearchQuery.of(query) })
+        replaceNext(this.view)
+        this.commitSearch()
+        return
+      }
+    }
+    replaceNext(this.view)
+  }
+
+  private handleReplaceAll(): void {
+    if (this.view.state.readOnly) return
+    if (!this.preserveCase) {
+      replaceAll(this.view)
+      return
+    }
+    const query = getSearchQuery(this.view.state)
+    if (!query.valid || !query.search) return
+
+    const cursor = query.getCursor(this.view.state)
+    const changes: { from: number; to: number; insert: string }[] = []
+    let item
+    while (!(item = cursor.next()).done) {
+      const matched = this.view.state.sliceDoc(item.value.from, item.value.to)
+      changes.push({
+        from: item.value.from,
+        to: item.value.to,
+        insert: preserveMatchCase(matched, this.replaceInput.value),
+      })
+    }
+    if (changes.length > 0) {
+      this.view.dispatch({
+        changes,
+        userEvent: "input.replace.all",
+      })
+    }
   }
 
   public toggleReplace(forceOpen?: boolean): void {
@@ -359,6 +473,7 @@ export class QuartzSearchPanel implements Panel {
       svg.style.transform = this.isReplaceOpen ? "rotate(90deg)" : ""
     }
     if (this.isReplaceOpen) {
+      this.syncInputWidths()
       setTimeout(() => this.replaceInput.focus(), 30)
     }
   }
@@ -392,8 +507,10 @@ export class QuartzSearchPanel implements Panel {
 
   private updateMatchStatistics(query?: SearchQuery): void {
     const activeQuery = query || getSearchQuery(this.view.state)
+    const hasSearchText = Boolean(activeQuery.search && activeQuery.search.length > 0)
+
     if (!activeQuery.search || !activeQuery.valid) {
-      this.matchCountLabel.textContent = "0 of 0"
+      this.matchCountLabel.textContent = "No results"
       this.matchCountLabel.className =
         "text-[11px] font-mono tabular-nums text-muted shrink-0 text-left select-none whitespace-nowrap ml-1.5"
       return
@@ -401,9 +518,10 @@ export class QuartzSearchPanel implements Panel {
 
     const stats = calculateMatchStatistics(this.view.state, activeQuery)
     if (stats.total === 0) {
-      this.matchCountLabel.textContent = "0 of 0"
-      this.matchCountLabel.className =
-        "text-[11px] font-mono tabular-nums text-muted/60 shrink-0 text-left select-none whitespace-nowrap ml-1.5"
+      this.matchCountLabel.textContent = "No results"
+      this.matchCountLabel.className = hasSearchText
+        ? "text-[11px] font-mono tabular-nums text-status-danger shrink-0 text-left select-none whitespace-nowrap ml-1.5"
+        : "text-[11px] font-mono tabular-nums text-muted shrink-0 text-left select-none whitespace-nowrap ml-1.5"
     } else {
       this.matchCountLabel.textContent = `${stats.current} of ${stats.total}`
       this.matchCountLabel.className =
@@ -415,6 +533,7 @@ export class QuartzSearchPanel implements Panel {
     this.searchInput.focus()
     this.searchInput.select()
     this.updateMatchStatistics()
+    this.syncInputWidths()
   }
 
   update(update: ViewUpdate): void {
@@ -433,6 +552,7 @@ export class QuartzSearchPanel implements Panel {
   }
 
   destroy(): void {
+    this.resizeObserver?.disconnect()
     this.view.focus()
   }
 
@@ -463,9 +583,8 @@ export const quartzSearchTheme = (offsetForRedisActions = false) =>
       top: "0 !important" as any,
       left: "auto !important" as any,
       right: "16px !important" as any,
-      width: "408px !important" as any,
-      minWidth: "408px !important" as any,
-      maxWidth: "408px !important" as any,
+      width: "fit-content !important" as any,
+      minWidth: "428px !important" as any,
       boxSizing: "border-box !important" as any,
       zIndex: "45 !important" as any,
       border: "none !important",
@@ -476,17 +595,15 @@ export const quartzSearchTheme = (offsetForRedisActions = false) =>
     },
     ".cm-panels-top .cm-panel": {
       pointerEvents: "auto",
-      width: "408px !important",
-      minWidth: "408px !important",
-      maxWidth: "408px !important",
+      width: "fit-content !important",
+      minWidth: "428px !important",
       boxSizing: "border-box !important",
     },
     ".cm-quartz-search-panel": {
       backgroundColor: "#1c1b18 !important",
       borderColor: "#282723 !important",
-      width: "408px !important",
-      minWidth: "408px !important",
-      maxWidth: "408px !important",
+      width: "fit-content !important",
+      minWidth: "428px !important",
       boxSizing: "border-box !important",
     },
     // Document match highlighting

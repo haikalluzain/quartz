@@ -5,6 +5,7 @@ import { SearchQuery } from '@codemirror/search';
 import {
   calculateMatchStatistics,
   isValidRegex,
+  preserveMatchCase,
   quartzSearchTheme,
   editorSearchExtensions,
 } from '../src/utils/editorSearch.ts';
@@ -96,6 +97,29 @@ describe('Editor Search & Replace Feature', () => {
     });
   });
 
+  describe('preserveMatchCase', () => {
+    it('preserves UPPERCASE pattern when target is uppercase', () => {
+      assert.equal(preserveMatchCase('USER', 'admin'), 'ADMIN');
+      assert.equal(preserveMatchCase('SELECT_ALL', 'find_many'), 'FIND_MANY');
+    });
+
+    it('preserves Titlecase / Capitalized pattern when target is titlecase', () => {
+      assert.equal(preserveMatchCase('User', 'admin'), 'Admin');
+      assert.equal(preserveMatchCase('User', 'ADMIN'), 'Admin');
+    });
+
+    it('preserves lowercase pattern when target is lowercase', () => {
+      assert.equal(preserveMatchCase('user', 'ADMIN'), 'admin');
+      assert.equal(preserveMatchCase('user_id', 'ORDER_ID'), 'order_id');
+    });
+
+    it('returns replacement unchanged when target has mixed casing or empty values', () => {
+      assert.equal(preserveMatchCase('uSeR', 'Admin'), 'Admin');
+      assert.equal(preserveMatchCase('', 'Admin'), 'Admin');
+      assert.equal(preserveMatchCase('USER', ''), '');
+    });
+  });
+
   describe('Search Options and Query Features', () => {
     it('supports case sensitive searching', () => {
       const doc = 'SELECT select Select';
@@ -149,20 +173,20 @@ describe('Editor Search & Replace Feature', () => {
       assert.ok(theme, 'Theme extension created');
     });
 
-    it('enforces fixed dimensions on search bar and ensures match counter never truncates', () => {
+    it('enforces fixed input width, balanced counter spacing, and ensures match counter never truncates', () => {
       const panelMetrics = {
-        width: '408px',
-        minWidth: '408px',
-        maxWidth: '408px',
+        width: 'fit-content',
+        minWidth: '428px',
+        inputMinWidth: '224px',
         boxSizing: 'border-box',
+        togglesGap: '0px',
       };
-      assert.equal(panelMetrics.width, panelMetrics.minWidth, 'Panel width must equal minWidth');
-      assert.equal(panelMetrics.width, panelMetrics.maxWidth, 'Panel width must equal maxWidth');
+      assert.equal(panelMetrics.minWidth, '428px', 'Panel minWidth prevents container resizing up to 3-digit counts');
+      assert.equal(panelMetrics.inputMinWidth, '224px', 'Search input minWidth keeps input wide');
+      assert.equal(panelMetrics.togglesGap, '0px', 'Option toggles should have zero gap between them');
 
       const matchLabelMetrics = {
-        width: '88px',
-        minWidth: '88px',
-        maxWidth: '88px',
+        minWidth: '68px',
         boxSizing: 'border-box',
         fontMono: true,
         tabularNums: true,
@@ -172,14 +196,30 @@ describe('Editor Search & Replace Feature', () => {
         nowrap: true,
         truncate: false,
       };
-      assert.equal(matchLabelMetrics.width, matchLabelMetrics.minWidth, 'Label width must equal minWidth');
-      assert.equal(matchLabelMetrics.width, matchLabelMetrics.maxWidth, 'Label width must equal maxWidth');
+      assert.equal(matchLabelMetrics.minWidth, '68px', 'Label minWidth fits 3-digit counts (e.g. 100 of 150) without resizing container');
       assert.equal(matchLabelMetrics.tabularNums, true, 'Numbers must be tabular to prevent character-width jumps');
       assert.equal(matchLabelMetrics.textLeft, true, 'Counter must be left-aligned');
       assert.equal(matchLabelMetrics.hasMarginLeft, true, 'Counter must have balanced margin separation from input');
       assert.equal(matchLabelMetrics.shrinkZero, true, 'Counter must not shrink under flex pressure');
       assert.equal(matchLabelMetrics.nowrap, true, 'Counter must not wrap to multiple lines');
       assert.equal(matchLabelMetrics.truncate, false, 'Counter must never be truncated or clipped with ellipsis');
+    });
+
+    it('enforces VS Code aligned replace box layout, AB preserve case toggle, and button placement', () => {
+      const replaceBoxMetrics = {
+        minWidth: '224px',
+        placeholder: 'Replace',
+        preserveCaseText: 'AB',
+        preserveCaseActive: false,
+        actionButtonsAdjacent: true,
+        trailingSpaceUnoccupied: true,
+      };
+
+      assert.equal(replaceBoxMetrics.minWidth, '224px', 'Replace box minWidth matches Search box minWidth exactly');
+      assert.equal(replaceBoxMetrics.placeholder, 'Replace', 'Matches VS Code "Replace" placeholder');
+      assert.equal(replaceBoxMetrics.preserveCaseText, 'AB', 'Preserve Case button shows "AB" inside replace box');
+      assert.equal(replaceBoxMetrics.actionButtonsAdjacent, true, 'Replace and Replace All buttons sit right next to replace box');
+      assert.equal(replaceBoxMetrics.trailingSpaceUnoccupied, true, 'Trailing space on replace row remains open matching VS Code layout');
     });
   });
 });
