@@ -141,6 +141,7 @@ interface SidebarProps {
   onRequestSetTtl?: (sourceId: string, dbName: string, keyName: string) => void
   onRequestRenameKey?: (sourceId: string, dbName: string, keyName: string) => void
   onRequestDeleteKey?: (sourceId: string, dbName: string, keyName: string) => void
+  onRequestAddKey?: (sourceId: string, dbName: string) => void
 }
 
 export const Sidebar: React.FC<SidebarProps> = ({
@@ -191,6 +192,7 @@ export const Sidebar: React.FC<SidebarProps> = ({
   onRequestSetTtl,
   onRequestRenameKey,
   onRequestDeleteKey,
+  onRequestAddKey,
 }) => {
   // Draggable Sidebar Width with localStorage persistence
   const { size: sidebarWidth, handleMouseDown: handleMouseDownSplitter } = useResizableSplitter({
@@ -457,6 +459,7 @@ export const Sidebar: React.FC<SidebarProps> = ({
       onExpandDatabase,
       onExpandSchema,
       onRequestDropDatabase,
+      onRequestAddKey,
     })
     setContextMenu({ x: e.clientX, y: e.clientY, items })
   }
@@ -506,6 +509,7 @@ export const Sidebar: React.FC<SidebarProps> = ({
       onRequestSetTtl,
       onRequestRenameKey,
       onRequestDeleteKey,
+      onRequestAddKey,
     })
     setContextMenu({ x: e.clientX, y: e.clientY, items })
   }
@@ -1146,12 +1150,27 @@ export const Sidebar: React.FC<SidebarProps> = ({
                                             </div>
                                           )
                                         ) : filteredTables.length === 0 ? (
-                                          <div className="py-1 px-2 text-muted text-[11px] font-mono italic">
-                                            {filterText
-                                              ? "No matches"
-                                              : isRedis
-                                                ? "No keys"
-                                                : "No tables"}
+                                          <div className="py-1 px-2 text-muted text-[11px] font-mono italic flex items-center justify-between">
+                                            <span>
+                                              {filterText
+                                                ? "No matches"
+                                                : isRedis
+                                                  ? "No keys"
+                                                  : "No tables"}
+                                            </span>
+                                            {isRedis && !filterText && onRequestAddKey && (
+                                              <button
+                                                type="button"
+                                                onClick={(e) => {
+                                                  e.stopPropagation()
+                                                  onRequestAddKey(source.id, db.name)
+                                                }}
+                                                className="text-accent hover:text-accent-hover text-[11px] font-sans font-medium flex items-center gap-1 cursor-pointer not-italic"
+                                              >
+                                                <Plus className="w-3 h-3" />
+                                                <span>Add key</span>
+                                              </button>
+                                            )}
                                           </div>
                                         ) : (
                                           filteredTables.map((tbl) =>

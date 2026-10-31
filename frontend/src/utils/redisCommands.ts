@@ -181,3 +181,84 @@ export function isTypingOrMutationKey(event: {
 
   return false
 }
+
+export type RedisKeyType = "string" | "hash" | "list" | "set" | "zset"
+
+export interface NewKeyParams {
+  key: string
+  type: RedisKeyType
+  value: string
+  field?: string
+  score?: number
+  ttl?: number
+}
+
+/**
+ * Builds the atomic Redis command payload for creating a new key of any core data structure,
+ * appending EXPIRE command when TTL > 0.
+ */
+export function buildNewKeyCommand(params: NewKeyParams): string {
+  const escapedKey = escapeRedisArg(params.key.trim())
+  let cmd = ""
+
+  switch (params.type) {
+    case "string":
+      cmd = `SET "${escapedKey}" "${escapeRedisArg(params.value ?? "")}"`
+      break
+    case "hash": {
+      const field = escapeRedisArg(params.field?.trim() || "field1")
+      cmd = `HSET "${escapedKey}" "${field}" "${escapeRedisArg(params.value ?? "")}"`
+      break
+    }
+    case "list":
+      cmd = `RPUSH "${escapedKey}" "${escapeRedisArg(params.value ?? "")}"`
+      break
+    case "set":
+      cmd = `SADD "${escapedKey}" "${escapeRedisArg(params.value ?? "")}"`
+      break
+    case "zset": {
+      const score =
+        params.score !== undefined && !isNaN(params.score) ? params.score : 0
+      cmd = `ZADD "${escapedKey}" ${score} "${escapeRedisArg(params.value ?? "")}"`
+      break
+    }
+    default:
+      cmd = `SET "${escapedKey}" "${escapeRedisArg(params.value ?? "")}"`
+      break
+  }
+
+  if (params.ttl && params.ttl > 0) {
+    cmd += `\nEXPIRE "${escapedKey}" ${params.ttl}`
+  }
+
+  return cmd
+}
+
+/**
+ * Validates new Redis key creation parameters.
+ */
+export function validateNewKeyParams(params: NewKeyParams): {
+  isValid: boolean
+  error: string | null
+} {
+  const key = (params.key || "").trim()
+  if (!key) {
+    return { isValid: false, error: "Key name cannot be empty" }
+  }
+
+  if (params.type === "hash") {
+    const field = (params.field || "").trim()
+    if (!field) {
+      return { isValid: false, error: "Hash field name cannot be empty" }
+    }
+  }
+
+  if (params.type === "zset") {
+    if (params.score === undefined || isNaN(params.score)) {
+      return { isValid: false, error: "Sorted set member score must be a valid number" }
+    }
+  }
+
+  return { isValid: true, error: null }
+}
+

@@ -390,6 +390,7 @@ describe('Sidebar Catalog Hierarchy & Engine Dialect Rules', () => {
     const labels = menuItems.filter((i) => !i.divider).map((i) => i.label);
     assert.ok(labels.includes('Open Key'), 'Must contain Open Key');
     assert.ok(labels.includes('Edit Value'), 'Must contain Edit Value');
+    assert.ok(labels.includes('New Key...'), 'Must contain New Key...');
     assert.ok(labels.includes('Copy Key Name'), 'Must contain Copy Key Name');
     assert.ok(labels.includes('Set TTL'), 'Must contain Set TTL');
     assert.ok(labels.includes('Rename'), 'Must contain Rename');
@@ -408,6 +409,7 @@ describe('Sidebar Catalog Hierarchy & Engine Dialect Rules', () => {
 
       return [
         isRedis ? 'New CLI Console' : 'New Query Console',
+        ...(isRedis ? ['New Key...'] : []),
         ...(isMySQL ? ['New Table...'] : []),
         isRedis ? 'Refresh Keys' : isMySQL ? 'Refresh Database' : 'Refresh Schemas',
         'Copy Database Name',
@@ -417,6 +419,7 @@ describe('Sidebar Catalog Hierarchy & Engine Dialect Rules', () => {
 
     const redisLabels = getDbLabels('redis');
     assert.ok(redisLabels.includes('New CLI Console'), 'Redis db must have New CLI Console');
+    assert.ok(redisLabels.includes('New Key...'), 'Redis db must have New Key...');
     assert.ok(redisLabels.includes('Refresh Keys'), 'Redis db must have Refresh Keys');
     assert.ok(redisLabels.includes('Drop Database...'), 'Redis db must have Drop Database...');
 
@@ -432,6 +435,30 @@ describe('Sidebar Catalog Hierarchy & Engine Dialect Rules', () => {
 
     const sqliteLabels = getDbLabels('sqlite');
     assert.ok(sqliteLabels.includes('Drop All Tables...'), 'SQLite db must have Drop All Tables...');
+  });
+
+  it('resolves initial Redis viewer mode based on key type (string -> string, collections -> json)', () => {
+    const resolveInitialViewMode = (keyType) => {
+      return keyType === 'string' ? 'string' : 'json';
+    };
+
+    assert.equal(resolveInitialViewMode('string'), 'string', 'String keys must default to string view mode');
+    assert.equal(resolveInitialViewMode('hash'), 'json', 'Hash collections must default to json view mode');
+    assert.equal(resolveInitialViewMode('list'), 'json', 'List collections must default to json view mode');
+    assert.equal(resolveInitialViewMode('set'), 'json', 'Set collections must default to json view mode');
+    assert.equal(resolveInitialViewMode('zset'), 'json', 'ZSet collections must default to json view mode');
+
+    // Tab state resolution when opening a key
+    const resolveTabInitialMode = (tabInitialViewMode, redisDataType) => {
+      if (tabInitialViewMode) return tabInitialViewMode;
+      if (redisDataType === 'string') return 'string';
+      return 'json';
+    };
+
+    assert.equal(resolveTabInitialMode('string', 'string'), 'string');
+    assert.equal(resolveTabInitialMode(undefined, 'string'), 'string', 'Unspecified tab view mode for string keys defaults to string');
+    assert.equal(resolveTabInitialMode(undefined, 'hash'), 'json', 'Unspecified tab view mode for collections defaults to json');
+    assert.equal(resolveTabInitialMode('json', 'string'), 'json', 'Explicit tab view mode takes precedence');
   });
 });
 

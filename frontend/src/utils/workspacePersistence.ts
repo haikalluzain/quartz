@@ -14,6 +14,7 @@ export interface TabItem {
   schemaName?: string
   initialSubTab?: "columns" | "keys" | "indexes" | "checks" | "ddl"
   initialEdit?: boolean
+  initialViewMode?: "json" | "string"
   query?: string
 }
 

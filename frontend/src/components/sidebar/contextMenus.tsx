@@ -137,6 +137,7 @@ export interface DatabaseMenuOptions {
   onExpandDatabase: (sourceId: string, dbName: string) => void
   onExpandSchema: (sourceId: string, dbName: string, schema: string) => void
   onRequestDropDatabase?: (sourceId: string, dbName: string) => void
+  onRequestAddKey?: (sourceId: string, dbName: string) => void
 }
 
 export function buildDatabaseContextMenu(options: DatabaseMenuOptions): ContextMenuItem[] {
@@ -148,6 +149,7 @@ export function buildDatabaseContextMenu(options: DatabaseMenuOptions): ContextM
     onExpandDatabase,
     onExpandSchema,
     onRequestDropDatabase,
+    onRequestAddKey,
   } = options
 
   const rawEngine = (source?.config?.engine || "").toLowerCase()
@@ -165,6 +167,17 @@ export function buildDatabaseContextMenu(options: DatabaseMenuOptions): ContextM
           onNewConsoleTab(sourceId, db.name, isMySQL ? db.name : undefined)
       },
     },
+    ...(isRedis
+      ? [
+          {
+            label: "New Key...",
+            icon: <Plus className="w-3.5 h-3.5 text-status-success" />,
+            onClick: () => {
+              if (onRequestAddKey) onRequestAddKey(sourceId, db.name)
+            },
+          },
+        ]
+      : []),
     ...(isMySQL
       ? [
           {
@@ -327,6 +340,7 @@ export interface TableMenuOptions {
   onRequestSetTtl?: (sourceId: string, dbName: string, keyName: string) => void
   onRequestRenameKey?: (sourceId: string, dbName: string, keyName: string) => void
   onRequestDeleteKey?: (sourceId: string, dbName: string, keyName: string) => void
+  onRequestAddKey?: (sourceId: string, dbName: string) => void
 }
 
 export interface RedisKeyMenuOptions {
@@ -359,6 +373,7 @@ export interface RedisKeyMenuOptions {
   onRequestSetTtl?: (sourceId: string, dbName: string, keyName: string) => void
   onRequestRenameKey?: (sourceId: string, dbName: string, keyName: string) => void
   onRequestDeleteKey?: (sourceId: string, dbName: string, keyName: string) => void
+  onRequestAddKey?: (sourceId: string, dbName: string) => void
 }
 
 export function buildRedisKeyContextMenu(
@@ -377,6 +392,7 @@ export function buildRedisKeyContextMenu(
     onRequestSetTtl,
     onRequestRenameKey,
     onRequestDeleteKey,
+    onRequestAddKey,
   } = options
 
   return [
@@ -412,6 +428,13 @@ export function buildRedisKeyContextMenu(
             source?.config?.engine || "redis",
           )
         }
+      },
+    },
+    {
+      label: "New Key...",
+      icon: <Plus className="w-3.5 h-3.5 text-status-success" />,
+      onClick: () => {
+        if (onRequestAddKey) onRequestAddKey(sourceId, dbName)
       },
     },
     {

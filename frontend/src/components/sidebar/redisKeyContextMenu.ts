@@ -3,13 +3,14 @@ export interface RedisKeyMenuItemDef {
   shortcut?: string
   danger?: boolean
   divider?: boolean
-  iconName?: "eye" | "pencil" | "copy" | "fileCode" | "clock" | "terminal" | "trash"
+  iconName?: "eye" | "pencil" | "copy" | "fileCode" | "clock" | "terminal" | "trash" | "plus"
 }
 
 export function getRedisKeyMenuDefinitions(): RedisKeyMenuItemDef[] {
   return [
     { label: "Open Key", shortcut: "Enter", iconName: "eye" },
     { label: "Edit Value", shortcut: "E", iconName: "pencil" },
+    { label: "New Key...", iconName: "plus" },
     { label: "Copy Key Name", shortcut: "⌘C", iconName: "copy" },
     { label: "Copy Value", iconName: "fileCode" },
     { label: "", divider: true },

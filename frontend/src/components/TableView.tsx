@@ -76,6 +76,7 @@ export interface TableViewProps {
   isConnected?: boolean
   onConnect?: () => void
   initialEdit?: boolean
+  initialViewMode?: "json" | "string"
 }
 
 interface AddedRow {
@@ -108,6 +109,7 @@ export const TableView: React.FC<TableViewProps> = ({
   isConnected = true,
   onConnect,
   initialEdit = false,
+  initialViewMode,
 }) => {
   // Grid display controls
   const [gridFilter, setGridFilter] = useState("")
@@ -299,7 +301,10 @@ export const TableView: React.FC<TableViewProps> = ({
   }, [tableDetails, sourceId, database, schema, table])
 
   // Redis-specific Data Viewer State & Data Resolvers
-  const [redisViewMode, setRedisViewMode] = useState<"json" | "string">("json")
+  const [redisViewMode, setRedisViewMode] = useState<"json" | "string">(
+    initialViewMode || "json",
+  )
+  const isInitialModeSyncedRef = useRef<string | null>(null)
   const [isContentCopied, setIsContentCopied] = useState(false)
   const [isModeDropdownOpen, setIsModeDropdownOpen] = useState(false)
   const modeDropdownRef = useRef<HTMLDivElement>(null)
@@ -486,6 +491,22 @@ export const TableView: React.FC<TableViewProps> = ({
       itemCount: rows.length,
     }
   }, [isRedis, queryResult, table, internalDetails])
+
+  useEffect(() => {
+    const tabKey = `${sourceId}:${database}:${table}`
+    if (isInitialModeSyncedRef.current !== tabKey) {
+      if (initialViewMode) {
+        setRedisViewMode(initialViewMode)
+        isInitialModeSyncedRef.current = tabKey
+      } else if (redisData?.type === "string") {
+        setRedisViewMode("string")
+        isInitialModeSyncedRef.current = tabKey
+      } else if (redisData) {
+        setRedisViewMode("json")
+        isInitialModeSyncedRef.current = tabKey
+      }
+    }
+  }, [table, database, sourceId, initialViewMode, redisData])
 
   const redisFilteredContent = useMemo(() => {
     const content =

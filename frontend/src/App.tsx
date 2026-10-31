@@ -26,9 +26,12 @@ import { ConfirmDropModal } from "./components/ConfirmDropModal"
 import { ConfirmDropModalConfig } from "./hooks/useTableAlterations"
 import { RedisTtlModal } from "./components/redis/RedisTtlModal"
 import { RedisRenameModal } from "./components/redis/RedisRenameModal"
+import { RedisAddKeyModal } from "./components/redis/RedisAddKeyModal"
 import {
   buildExpireCommand,
   buildRenameCommand,
+  buildNewKeyCommand,
+  type NewKeyParams,
 } from "./utils/redisCommands"
 import { EmptyWorkspaceScreen } from "./components/EmptyWorkspaceScreen"
 import { DesignSystemShowcase } from "./components/design-system/DesignSystemShowcase"
@@ -266,6 +269,12 @@ export default function App() {
     sourceId: string
     dbName: string
     keyName: string
+  } | null>(null)
+
+  const [redisAddKeyModalConfig, setRedisAddKeyModalConfig] = useState<{
+    isOpen: boolean
+    sourceId: string
+    dbName: string
   } | null>(null)
 
   // Load Saved Connections from Local Store
@@ -1502,6 +1511,7 @@ export default function App() {
     limit: number = 100,
     initialEdit?: boolean,
     forceRefresh: boolean = false,
+    initialViewMode?: "json" | "string",
   ) => {
     setActiveConnectionId(sourceId)
     setSelectedDatabases((prev) => ({ ...prev, [sourceId]: dbName }))
@@ -1566,9 +1576,20 @@ export default function App() {
 
     const existingTab = tabs.find((t) => t.id === tabId)
     if (existingTab) {
-      if (initialEdit && !existingTab.initialEdit) {
+      if (
+        (initialEdit && !existingTab.initialEdit) ||
+        (initialViewMode && existingTab.initialViewMode !== initialViewMode)
+      ) {
         setTabs((prev) =>
-          prev.map((t) => (t.id === tabId ? { ...t, initialEdit: true } : t)),
+          prev.map((t) =>
+            t.id === tabId
+              ? {
+                  ...t,
+                  initialEdit: initialEdit ?? t.initialEdit,
+                  initialViewMode: initialViewMode ?? t.initialViewMode,
+                }
+              : t,
+          ),
         )
       }
       setActiveTabId(existingTab.id)
@@ -1583,6 +1604,7 @@ export default function App() {
         tableName: tblName,
         query: sql,
         initialEdit: !!initialEdit,
+        initialViewMode,
       }
       setTabs([...tabs, newTab])
       setActiveTabId(newTab.id)
@@ -1851,6 +1873,52 @@ export default function App() {
     })
     await loadSchemasForDatabase(sourceId, dbName)
   }
+
+  const handleRequestAddKey = (sourceId: string, dbName: string) => {
+    setRedisAddKeyModalConfig({
+      isOpen: true,
+      sourceId,
+      dbName,
+    })
+  }
+
+  const handleApplyAddRedisKey = async (params: NewKeyParams) => {
+    if (!redisAddKeyModalConfig) return
+    const { sourceId, dbName } = redisAddKeyModalConfig
+    const cmd = buildNewKeyCommand(params)
+    await DatabaseService.ExecuteQueryForDatabase(
+      sourceId,
+      dbName,
+      dbName,
+      cmd,
+      10,
+    )
+    await loadSchemasForDatabase(sourceId, dbName)
+    // Automatically open the new key in the editor with value type following the created key
+    const initialViewMode: "json" | "string" =
+      params.type === "string" ? "string" : "json"
+    handleQueryTable(
+      sourceId,
+      dbName,
+      dbName,
+      params.key.trim(),
+      "redis",
+      100,
+      false,
+      false,
+      initialViewMode,
+    )
+  }
+
+  const existingRedisKeys = useMemo(() => {
+    if (!redisAddKeyModalConfig) return []
+    const { sourceId, dbName } = redisAddKeyModalConfig
+    const src = connectedSources[sourceId]
+    if (!src) return []
+    const dbTablesMap = src.tablesByDbAndSchema[dbName] || {}
+    const tables = Object.values(dbTablesMap).flat()
+    return tables.map((t) => t.name)
+  }, [redisAddKeyModalConfig, connectedSources])
 
   const handleRequestDeleteKey = (
     sourceId: string,
@@ -2457,6 +2525,7 @@ export default function App() {
           onRequestSetTtl={handleRequestSetTtl}
           onRequestRenameKey={handleRequestRenameKey}
           onRequestDeleteKey={handleRequestDeleteKey}
+          onRequestAddKey={handleRequestAddKey}
         />
 
         {/* Center Workspace (Tabs + Active View) */}
@@ -2575,6 +2644,7 @@ export default function App() {
                 isExecuting={isExecuting}
                 schemaCatalog={currentSchemaCatalog}
                 initialEdit={activeTab.initialEdit}
+                initialViewMode={activeTab.initialViewMode}
                 isConnected={Boolean(
                   activeSource && activeSource.status === "connected",
                 )}
@@ -2803,6 +2873,16 @@ export default function App() {
           currentKeyName={redisRenameModalConfig.keyName}
           dbName={redisRenameModalConfig.dbName}
           onRename={handleApplyRedisRename}
+        />
+      )}
+
+      {redisAddKeyModalConfig && (
+        <RedisAddKeyModal
+          isOpen={redisAddKeyModalConfig.isOpen}
+          onClose={() => setRedisAddKeyModalConfig(null)}
+          dbName={redisAddKeyModalConfig.dbName}
+          existingKeys={existingRedisKeys}
+          onAddKey={handleApplyAddRedisKey}
         />
       )}
 
