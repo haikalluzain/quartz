@@ -1800,14 +1800,14 @@ export const TableView: React.FC<TableViewProps> = ({
               )}
               <div className="flex-1 relative min-h-0 flex flex-col">
                 {/* In-Editor Redis Action Controls (Top-Right Corner) */}
-                <div className="absolute top-2.5 right-4 z-30 select-none flex items-center justify-end h-6">
+                <div className="absolute top-1.5 right-4 z-30 select-none flex items-center justify-end h-5">
                   {isEditingRedis ? (
                     <div className="flex items-center gap-2.5 h-full">
                       <button
                         type="button"
                         onClick={handleCancelEditing}
                         disabled={isSavingRedis}
-                        className="h-6 flex items-center text-xs font-medium text-muted hover:text-primary transition cursor-pointer disabled:opacity-50"
+                        className="h-5 flex items-center text-xs font-medium text-muted hover:text-primary transition cursor-pointer disabled:opacity-50"
                       >
                         Cancel
                       </button>
@@ -1815,7 +1815,7 @@ export const TableView: React.FC<TableViewProps> = ({
                         type="button"
                         onClick={() => void handleSaveRedisContent()}
                         disabled={isSavingRedis || (!isRedisDirty && !redisSaveSuccess)}
-                        className={`h-6 flex items-center gap-1.5 text-xs font-semibold transition cursor-pointer ${
+                        className={`h-5 flex items-center gap-1.5 text-xs font-semibold transition cursor-pointer ${
                           redisSaveSuccess
                             ? "text-status-success"
                             : isRedisDirty
@@ -1835,7 +1835,7 @@ export const TableView: React.FC<TableViewProps> = ({
                     <button
                       type="button"
                       onClick={handleStartEditing}
-                      className="h-6 flex items-center text-xs font-medium text-primary hover:text-accent transition cursor-pointer select-none"
+                      className="h-5 flex items-center text-xs font-medium text-primary hover:text-accent transition cursor-pointer select-none"
                     >
                       Edit
                     </button>

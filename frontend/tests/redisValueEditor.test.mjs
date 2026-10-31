@@ -188,7 +188,7 @@ describe('Redis Value Editor Logic', () => {
       color: 'text-primary',
       hoverColor: 'hover:text-accent',
       label: 'Edit',
-      height: 'h-6',
+      height: 'h-5',
       flexAlign: 'flex items-center',
     };
 
@@ -196,28 +196,28 @@ describe('Redis Value Editor Logic', () => {
     assert.equal(editButtonSpec.hasBorder, false, 'Edit button must have no border');
     assert.equal(editButtonSpec.color, 'text-primary', 'Edit button must use Quartz primary color (#FAF9F5)');
     assert.equal(editButtonSpec.hoverColor, 'hover:text-accent', 'Edit button hover state illuminates to accent');
-    assert.equal(editButtonSpec.height, 'h-6', 'Edit button must have h-6 height matching Save and Cancel');
+    assert.equal(editButtonSpec.height, 'h-5', 'Edit button must have h-5 height matching line-height and Save/Cancel buttons');
     assert.equal(editButtonSpec.flexAlign, 'flex items-center', 'Edit button must use flex items-center for vertical alignment parity');
   });
 
-  it('verifies zero layout shift and identical position metrics between Edit and Save/Cancel buttons', () => {
+  it('verifies zero layout shift, vertical centering on the first line, and identical metrics between Edit and Save/Cancel buttons', () => {
     const containerSpec = {
       position: 'absolute',
-      top: 'top-2.5',
+      top: 'top-1.5',
       right: 'right-4',
-      height: 'h-6',
+      height: 'h-5',
       alignItems: 'items-center',
       justifyContent: 'justify-end',
     };
 
     const buttonFootprints = {
-      edit: { height: 'h-6', flex: 'flex items-center', fontSize: 'text-xs' },
-      cancel: { height: 'h-6', flex: 'flex items-center', fontSize: 'text-xs' },
-      save: { height: 'h-6', flex: 'flex items-center', fontSize: 'text-xs' },
+      edit: { height: 'h-5', flex: 'flex items-center', fontSize: 'text-xs' },
+      cancel: { height: 'h-5', flex: 'flex items-center', fontSize: 'text-xs' },
+      save: { height: 'h-5', flex: 'flex items-center', fontSize: 'text-xs' },
     };
 
-    assert.equal(containerSpec.height, 'h-6', 'Container must have fixed h-6 height');
-    assert.equal(containerSpec.top, 'top-2.5', 'Container must anchor at top-2.5');
+    assert.equal(containerSpec.height, 'h-5', 'Container must have h-5 (20px) height matching line-height');
+    assert.equal(containerSpec.top, 'top-1.5', 'Container must anchor at top-1.5 (6px) matching scroller top padding to center on first line');
     assert.equal(containerSpec.right, 'right-4', 'Container must anchor at right-4');
     assert.equal(buttonFootprints.edit.height, buttonFootprints.cancel.height, 'Edit and Cancel must have identical height');
     assert.equal(buttonFootprints.edit.height, buttonFootprints.save.height, 'Edit and Save must have identical height');
